@@ -6,7 +6,7 @@
 
 import numpy as np
 import torch
-from dataset.preprocessing import affine3Dmatrix, affine_transform, grid_transform_3d
+from dataset.utility.rotation import affine3Dmatrix, affine_transform, grid_transform_3d
 
 from dataset.utility.gtpp.utils import utils
 from dataset.utility.gtpp.utils.pytorch3d import (

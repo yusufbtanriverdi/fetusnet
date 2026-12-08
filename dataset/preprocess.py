@@ -510,13 +510,18 @@ def preprocess(dataframe, params, logger=None):
             )
 
         volume, header, spacing, template, landmarks_mm, landmarks_pix = load_volume_and_landmarks(image_path, landmark_table, read_index_order)
-        volume = filter_3d_image(
-            volume,
-            params.preprocessing.filter.filter_size,
-            params.preprocessing.filter.mode,
-        )
+        # volume = filter_3d_image(
+        #     volume,
+        #     params.preprocessing.filter.filter_size,
+        #     params.preprocessing.filter.mode,
+        # )
 
-        if params.preprocessing.path1: # SonoNet 3DFetus
+        if params.preprocessing.path0: # Do nothing
+            template = create_template(spacing)
+            volume = np.transpose(volume, (2, 1, 0))
+            landmarks_pix = landmarks_mm / spacing
+
+        elif params.preprocessing.path1: # SonoNet 3DFetus
             # Step 1
             volume, spacing = downsample_volume(volume, spacing, downsample=params.preprocessing.downsampling_factor)
             landmarks_pix = landmarks_mm / spacing
