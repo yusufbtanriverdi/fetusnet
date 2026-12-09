@@ -138,26 +138,31 @@ def compute_batch_loss(outputs, targets, criteria, multi_loss):
 
 def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, check_visibility):
     """
-    Compute the Euclidean error in mm of every landmark in one vectorized step.
+    Compute the Euclidean error in mm of every landmark of every sample in one vectorized step.
 
     Args:
         pred_coords (torch.Tensor): Predicted voxel coordinates, shape (B, L, 3).
         target_coords (torch.Tensor): Ground truth voxel coordinates, shape (B, L, 3).
-        spacings (torch.Tensor): Voxel size in mm per axis, shape (3,). Anisotropy is supported.
+        spacings (torch.Tensor): Voxel size in mm per axis, shape (3,) shared by the batch
+            or (B, 3) per sample. Anisotropy is supported.
         lmks (list): Landmark names, length L.
-        vis_t (torch.Tensor): Visibility tensor of shape (L,), 1 if annotated else 0.
+        vis_t (torch.Tensor): Visibility tensor, shape (L,) shared by the batch or (B, L),
+            1 if annotated else 0.
         check_visibility (bool): If True, non-annotated landmarks become NaN.
 
     Returns:
-        dict: {"dmean_<lmk>": error in mm}
+        list: One dict per sample, {"dmean_<lmk>": error in mm}, length B.
     """
     # Scale each axis to mm before taking the norm.
     spacings = torch.as_tensor(spacings, dtype=pred_coords.dtype, device=pred_coords.device)
-    errors = torch.norm((pred_coords - target_coords) * spacings, dim=-1)
+    if spacings.dim() == 2:
+        spacings = spacings.unsqueeze(1)  # (B, 1, 3) broadcasts over landmarks.
+    errors = torch.norm((pred_coords - target_coords) * spacings, dim=-1)  # (B, L)
     if check_visibility:
         # Mask non-annotated landmarks with NaN in a single operation.
-        errors = errors.masked_fill(~vis_t.to(errors.device).bool(), torch.nan)
-    return {f"dmean_{lmk}": err for lmk, err in zip(lmks, errors.cpu().tolist())}
+        errors = errors.masked_fill(~torch.as_tensor(vis_t, device=errors.device).bool(), torch.nan)
+    keys = [f"dmean_{lmk}" for lmk in lmks]
+    return [dict(zip(keys, sample_errors)) for sample_errors in errors.cpu().tolist()]
 
 
 def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t,
@@ -397,9 +402,10 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
             # Landmark localization error in mm.
             pred_coords = get_peak_location(outputs, detector).to(device)
             target_coords = batch['coords'].to(device)
+            # One dict per sample in the batch; the loop is still limited to batch size 1.
             landmark_scores = compute_landmark_errors(
                 pred_coords, target_coords, spacings, lmks, vis_t, check_visibility
-            )
+            )[0]
             dmean = np.nanmean(list(landmark_scores.values()))
             row = {'nsid': nsid, 'loss': loss_value, 'dmean': dmean, **landmark_scores}
             ep_scores.append(row)
@@ -412,7 +418,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
             # Optional evaluation artifacts.
             if recorder:
                 recorder.update(ind, nsid, spacing, batch['spacings'][0], vis_t, outputs, targets,
-                                target_coords, pred_coords, row)
+                                target_coords[0], pred_coords[0], row)
 
             if ind % GC_EVERY == 0:
                 gc.collect()
