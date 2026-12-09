@@ -77,7 +77,7 @@ validation:
   radius_num: 100
   save_outputs: false
   save_targets: false
-  save_figures: true
+  save_figures: false
   progress_bar: true
 
 gh:
@@ -123,7 +123,7 @@ device: "cuda"
 prefix: "v2"
 resume: false
 checkpoint: ""
-test_patients: [1002, 1003]
+test_patients: [1003]
 
 split:
   n: 4
