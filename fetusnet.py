@@ -344,7 +344,7 @@ if params.mode == 'script_spatial_prior':
                     fig_name=params.script.spatial_prior.fig_name,
                     html_name=params.script.spatial_prior.html_name,
                     progress_bar=params.script.spatial_prior.progress_bar,
-                    check_visibility=params.validation.check_visibility,
+                    check_vis=params.validation.check_vis,
                     recompute=params.script.spatial_prior.recompute,
                     exp_dir=params.script.spatial_prior.exp_dir
                     )

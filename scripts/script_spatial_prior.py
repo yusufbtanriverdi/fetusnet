@@ -17,7 +17,7 @@ def plot_spatial_prior(
     fig_name='spatial_prior_plot.png',
     html_name='spatial_prior_3D.html',
     progress_bar=True,
-    check_visibility=True,
+    check_vis=True,
     recompute=False,
     palette='tab20c',
     exp_dir=None,
@@ -62,7 +62,7 @@ def plot_spatial_prior(
                     iterable.set_description(f"Processing {nsid}")
 
                 for lmk_index, lmk in enumerate(lmks):
-                    if check_visibility and lmk not in visibles:
+                    if check_vis and lmk not in visibles:
                         continue
 
                     coord = target_coord_tensor[lmk_index].cpu().numpy()
@@ -100,7 +100,7 @@ def plot_spatial_prior(
                     iterable.set_description(f"Processing {nsid}")
 
                 for lmk_index, lmk in enumerate(lmks):
-                    if check_visibility and lmk not in visibles:
+                    if check_vis and lmk not in visibles:
                         continue
 
                     coord = output_coord_tensor.iloc[lmk_index]

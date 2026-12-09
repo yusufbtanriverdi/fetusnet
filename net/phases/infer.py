@@ -136,7 +136,7 @@ def compute_batch_loss(outputs, targets, criteria, multi_loss):
     return multi_loss(losses) if multi_loss else sum(losses)
 
 
-def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, check_visibility):
+def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, check_vis):
     """
     Compute the Euclidean error in mm of every landmark of every sample in one vectorized step.
 
@@ -148,7 +148,7 @@ def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, c
         lmks (list): Landmark names, length L.
         vis_t (torch.Tensor): Visibility tensor, shape (L,) shared by the batch or (B, L),
             1 if annotated else 0.
-        check_visibility (bool): If True, non-annotated landmarks become NaN.
+        check_vis (bool): If True, non-annotated landmarks become NaN.
 
     Returns:
         list: One dict per sample, {"dmean_<lmk>": error in mm}, length B.
@@ -158,7 +158,7 @@ def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, c
     if spacings.dim() == 2:
         spacings = spacings.unsqueeze(1)  # (B, 1, 3) broadcasts over landmarks.
     errors = torch.norm((pred_coords - target_coords) * spacings, dim=-1)  # (B, L)
-    if check_visibility:
+    if check_vis:
         # Mask non-annotated landmarks with NaN in a single operation.
         errors = errors.masked_fill(~torch.as_tensor(vis_t, device=errors.device).bool(), torch.nan)
     keys = [f"dmean_{lmk}" for lmk in lmks]
@@ -166,7 +166,7 @@ def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, c
 
 
 def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t,
-                        check_visibility, spacing, radii, detector, device):
+                        check_vis, spacing, radii, detector, device):
     """
     Compute the AELA curve of every landmark of one sample.
 
@@ -175,7 +175,7 @@ def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t
     """
     curves = torch.full((len(lmks), len(radii)), torch.nan)
     # Landmarks to score: all of them, or only the annotated ones.
-    scored = vis_t.bool().tolist() if check_visibility else [True] * len(lmks)
+    scored = vis_t.bool().tolist() if check_vis else [True] * len(lmks)
     for i in range(len(lmks)):
         if not scored[i]:
             continue
@@ -289,11 +289,11 @@ def compute_aela(
 class EvalRecorder:
     """Collects AELA curves and writes every evaluation artifact of an epoch."""
 
-    def __init__(self, lmks, num_batches, experiment_dir, device, detector, check_visibility, options):
+    def __init__(self, lmks, num_batches, experiment_dir, device, detector, check_vis, options):
         self.lmks = lmks
         self.device = device
         self.detector = detector
-        self.check_visibility = check_visibility
+        self.check_vis = check_vis
         self.radius_num = options.get('radius_num', 100)
         self.radius_eval = options.get('radius_eval', 40)
         self.save_targets = options.get('save_targets', False)
@@ -333,7 +333,7 @@ class EvalRecorder:
         # AELA curves of this sample.
         self.curves[:, batch_ind, :] = compute_sample_aela(
             output_heatmap, target_coords, distance_map, self.lmks, vis_t,
-            self.check_visibility, spacing, self.radii, self.detector, self.device,
+            self.check_vis, spacing, self.radii, self.detector, self.device,
         )
 
         # Probability maps are used for figures and saved heatmaps.
@@ -426,7 +426,7 @@ def log_step_to_wandb(loss_value, avg_loss, dmean, wandb_steps):
 # Main entry point
 # ---------------------------------------------------------------------------
 def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_wandb, detector, progress_bar,
-                 lmks, experiment_dir, check_visibility, eval, **kwargs):
+                 lmks, experiment_dir, check_vis, eval, **kwargs):
     """
     Perform inference for one epoch, optionally with the full evaluation pipeline.
 
@@ -442,7 +442,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
         progress_bar (bool): Whether to display a progress bar.
         lmks (list): Landmark names.
         experiment_dir (str): Experiment directory. Outputs go to <experiment_dir>/eval when eval=True.
-        check_visibility (bool): Score only landmarks annotated in each sample.
+        check_vis (bool): Score only landmarks annotated in each sample.
         eval (bool): Whether to save outputs, AELA curves and figures.
         **kwargs: radius_num, radius_eval, save_targets, save_outputs, save_figures, loss_params.
 
@@ -465,7 +465,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
     recorder = None
 
     if eval:
-        recorder = EvalRecorder(lmks, len(loader), experiment_dir, device, detector, check_visibility, kwargs)
+        recorder = EvalRecorder(lmks, len(loader), experiment_dir, device, detector, check_vis, kwargs)
 
     with torch.inference_mode():
         for ind, batch in enumerate(t):
@@ -489,7 +489,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
             pred_coords = get_peak_location(outputs, detector).to(device)  # (B, L, 3)
             target_coords = batch['coords'].to(device)                     # (B, L, 3)
             landmark_scores = compute_landmark_errors(
-                pred_coords, target_coords, spacings, lmks, vis_t, check_visibility
+                pred_coords, target_coords, spacings, lmks, vis_t, check_vis
             )
             dmeans = [np.nanmean(list(scores.values())) for scores in landmark_scores]
             rows = [
