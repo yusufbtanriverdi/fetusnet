@@ -54,13 +54,15 @@ def get_matrix_of_lmks(landmarks_df):
 
 def save_landmarks(Lhat, Lhat_df, output_csv_path, output_fscv_path):
     """
-    Save transformed landmarks to CSV and FCSV files with predefined header lines.
+    Save landmarks to a CSV file and to a 3D Slicer FCSV file.
 
-    Parameters:
-    - Lhat (np.ndarray): Array containing transformed landmark coordinates in mm.
-    - lmk (pd.DataFrame): DataFrame to copy structure from.
-    - output_path (str): Directory path to save the files.
-    - name (str): Base name for the output files.
+    The input table is copied, so the caller's DataFrame is never modified.
+
+    Args:
+        Lhat (np.ndarray): Landmark coordinates in mm, shape (L, 3), same row order as Lhat_df.
+        Lhat_df (pd.DataFrame): Markups table (see get_table_template) with one row per landmark.
+        output_csv_path (str): Path of the CSV file to write.
+        output_fscv_path (str): Path of the FCSV file to write.
     """
     # Copy structure of landmarks and update with transformed coordinates
     Lhat_df = Lhat_df.copy()
