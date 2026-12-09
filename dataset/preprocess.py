@@ -9,8 +9,8 @@ import torch
 from scipy import ndimage
 from tqdm import tqdm
 
-from dataset.utility.gtpp.utils.SonoNet import SonoNet
-from dataset.utility.standardization import standardize_with_gt, standardize_with_model
+from dataset.utils.SonoNet import SonoNet
+from dataset.standardization import standardize_with_gt, standardize_with_model
 from doc.info.template import create_template
 from dataset.prepro.config import Config
 
@@ -471,7 +471,7 @@ def preprocess(dataframe, params, logger=None):
             if not consistent:
                 continue
             # Step 3
-            model = initialize_gtpp_model(params)
+            model = initialize_gtpp_model(params.device, params.prepro.checkpoint_path)
             # PyTorch transformation accepts ZYX.
             volume = torch.permute(volume, (2, 1, 0))
             volume, landmarks_pix, ct = standardize_with_model(params, model, params.device, volume, landmarks_pix, ct)

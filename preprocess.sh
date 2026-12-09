@@ -1,29 +1,15 @@
-# python fetusnet.py \
-#     --mode=preprocess \
-#     --ds.sys="/media/yusuf/HDD 4TB/" \
-#     --ds.dataframe="sinMaternitat__fold0" \
-#     --preprocessing.save_dir="DATA_path3_F" \
-#     --preprocessing.path1=False \
-#     --preprocessing.path2=False \
-#     --preprocessing.path3=True \
-#     --preprocessing.path4=False \
-#     --preprocessing.path5=False\
-#     --preprocessing.filter.filter_size=3 \
-#     --preprocessing.bspline.spacing="[1, 1, 1]" \
-#     --preprocessing.bspline.size="[128, 128, 128]" \
-#     --write_index_order: "F"
-
 python fetusnet.py \
     --mode=preprocess \
     --ds.sys="/media/yusuf/HDD 4TB/" \
     --ds.dataframe="sinMaternitat__fold0" \
-    --preprocessing.save_dir="DATA_path1_C" \
-    --preprocessing.path1=True \
-    --preprocessing.path2=False \
-    --preprocessing.path3=False \
-    --preprocessing.path4=False \
-    --preprocessing.path5=False\
-    --preprocessing.filter.filter_size=3 \
-    --preprocessing.bspline.spacing="[1, 1, 1]" \
-    --preprocessing.bspline.size="[128, 128, 128]" \
+    --prepro.save_dir="DATA_path1_C" \
+    --prepro.path0=False \
+    --prepro.path1=True \
+    --prepro.path2=False \
+    --prepro.path3=False \
+    --prepro.path4=False \
+    --prepro.path5=False\
+    --prepro.filter.filter_size=3 \
+    --prepro.bspline.spacing="[1, 1, 1]" \
+    --prepro.bspline.size="[128, 128, 128]" \
     --write_index_order: "C"

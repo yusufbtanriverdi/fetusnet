@@ -40,10 +40,8 @@ prepro:
     spacing: [1.0, 1.0, 1.0]
     size: [128, 128, 128]
   downsampling_factor: 2
-  gtpp:
-    prefix: "test"
-    checkpoint_name: "best_model_514"
-    model_dir: "dataset/utility/gtpp/checkpoints/"
+  checkpoint_path: "dataset/prepro/checkpoints/best_model_514"
+  gtpp: 
     list_txt: "temp/sample.txt"
     model:
       desired_size: [256, 256, 256]
