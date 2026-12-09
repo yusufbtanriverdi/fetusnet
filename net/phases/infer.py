@@ -44,14 +44,14 @@ def compute_batch_loss(outputs, targets, criteria, multi_loss):
     return multi_loss(losses) if multi_loss else sum(losses)
 
 
-def compute_landmark_errors(pred_coords, target_coords, spacing, lmks, vis_t, check_visibility):
+def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, check_visibility):
     """
     Compute the Euclidean error in mm of every landmark in one vectorized step.
 
     Args:
         pred_coords (torch.Tensor): Predicted voxel coordinates, shape (L, 3).
         target_coords (torch.Tensor): Ground truth voxel coordinates, shape (L, 3).
-        spacing (float or torch.Tensor): Isotropic voxel size in mm.
+        spacings (torch.Tensor): Voxel size in mm per axis, shape (3,). Anisotropy is supported.
         lmks (list): Landmark names, length L.
         vis_t (torch.Tensor): Visibility tensor of shape (L,), 1 if annotated else 0.
         check_visibility (bool): If True, non-annotated landmarks become NaN.
@@ -59,7 +59,9 @@ def compute_landmark_errors(pred_coords, target_coords, spacing, lmks, vis_t, ch
     Returns:
         dict: {"dmean_<lmk>": error in mm}
     """
-    errors = torch.norm(pred_coords - target_coords, dim=-1) * spacing
+    # Scale each axis to mm before taking the norm.
+    spacings = torch.as_tensor(spacings, dtype=pred_coords.dtype, device=pred_coords.device)
+    errors = torch.norm((pred_coords - target_coords) * spacings, dim=-1)
     if check_visibility:
         # Mask non-annotated landmarks with NaN in a single operation.
         errors = errors.masked_fill(~vis_t.to(errors.device).bool(), torch.nan)
@@ -135,7 +137,7 @@ class EvalRecorder:
         template_table = get_table_template(lmk_list=self.lmks)
         # Landmark coordinates as .fcsv for 3D Slicer.
         save_landmarks(
-            pred_coords.cpu().numpy() * float(spacing),
+            pred_coords.cpu().numpy() * np.asarray(spacings_tuple, dtype=float),
             template_table,
             os.path.join(self.output_dir, f"{nsid}.csv"),
             os.path.join(self.output_dir, f"{nsid}.fcsv"),
@@ -287,7 +289,8 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
 
             images = batch['image']['data'].to(device)
             targets = batch['target'].to(device)
-            spacing = batch['spacings'][0][0]  # Isotropic spacing.
+            spacings = batch['spacings'][0]  # (3,) voxel size in mm per axis.
+            spacing = spacings[0]  # Scalar, still used by compute_aela, which assumes isotropy.
             nsid = batch['name'][0]
             vis_t = batch['vis_t'][0]  # (L,) 1 if annotated else 0
 
@@ -303,7 +306,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
             pred_coords = get_peak_location(outputs[0], detector).to(device)
             target_coords = batch['coords'][0].to(device)
             landmark_scores = compute_landmark_errors(
-                pred_coords, target_coords, spacing, lmks, vis_t, check_visibility
+                pred_coords, target_coords, spacings, lmks, vis_t, check_visibility
             )
             dmean = np.nanmean(list(landmark_scores.values()))
             row = {'nsid': nsid, 'loss': loss_value, 'dmean': dmean, **landmark_scores}
