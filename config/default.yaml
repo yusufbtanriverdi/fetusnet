@@ -75,8 +75,8 @@ validation:
   detector: "argmax"
   radius_eval: 100
   radius_num: 100
-  save_outputs: true
-  save_targets: true
+  save_outputs: false
+  save_targets: false
   progress_bar: true
   show_figures: true
 
@@ -97,28 +97,27 @@ ds:
   source: ""
   index_order: "F"
 
-target:
-  lmks:
-    - "exR"
-    - "enR"
-    - "n"
-    - "enL"
-    - "exL"
-    - "acR" 
-    - "aR"
+lmks: 
     - "prn"
-    - "aL"
-    - "acL"
-    - "sn"
-    - "chR"
-    - "cphR"
-    - "ls"
-    - "cphL"
-    - "chL"
-    - "li"
-    - "sl"
-    - "pg"
-
+    - "enL"
+    -  "enR"
+    -  "pg"
+    -  "n"
+    -  "sn"
+    -  "sl"
+    -  "li"
+    -  "ls"
+    -  "acL"
+    -  "acR"
+    -  "cphL"
+    -  "cphR"
+    -  "chR"
+    -  "chL"
+    -  "aR"
+    -  "aL"
+    -  "exL"
+    -  "exR"
+      
 num_workers: 1
 device: "cuda"
 prefix: "v2"

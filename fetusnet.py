@@ -77,7 +77,7 @@ def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps,
                 params.device,
                 global_wandb_steps, 
                 params.wandb.log,
-                lmks = params.target.lmks,
+                lmks = params.lmks,
                 experiment_dir=experiment_dir,
                 eval=False, 
                 **namespace_to_dict(params.validation)
@@ -300,7 +300,7 @@ if params.mode == 'train':
                 params.device,
                 global_wandb_steps, 
                 params.wandb.log,
-                lmks = params.target.lmks,
+                lmks = params.lmks,
                 experiment_dir=experiment_dir,
                 eval=False, 
                 **eval_dict
@@ -334,7 +334,7 @@ if params.mode == 'script_spatial_prior':
         shape_dl, _ = get_train_val_dl(scans_df, params, transformations=transformations)
     plot_spatial_prior(shape_dl, 
                     device=params.device, 
-                    lmks=params.target.lmks, 
+                    lmks=params.lmks, 
                     output_dir=params.script.save_dir,
                     temp_dir=params.script.temp_dir,
                     df_name=params.script.spatial_prior.df_name,
@@ -405,7 +405,7 @@ if params.mode == 'test':
                 params.device,
                 global_wandb_steps, 
                 params.wandb.log,
-                lmks = params.target.lmks,
+                lmks = params.lmks,
                 experiment_dir=experiment_dir,
                 eval=True, 
                 **eval_dict

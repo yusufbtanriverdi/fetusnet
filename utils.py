@@ -122,7 +122,7 @@ def log_epoch_to_wandb(train_loss, val_loss, ep_scores, global_wandb_steps):
     wandb.log({'epoc/dmean': ep_scores['dmean'].mean(), 'epoc/epoch': global_wandb_steps['epoch']})
 
     # Log per-landmark evaluation metrics
-    # for lmk in params.target.lmks:
+    # for lmk in params.lmks:
     #     metric_name = f'dmean_{lmk}'
     #     if metric_name in ep_scores:
     #         wandb.log({f'epoc/{metric_name}': ep_scores[metric_name].mean(),

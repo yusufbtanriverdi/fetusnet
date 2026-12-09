@@ -17,7 +17,7 @@ from net.plot.heatmaps import plot_heatmaps_slices_from_coord
 from net.postprocess.where_is_landmark import get_peak_location
 
 # Sample id that is always plotted when show_figures is on (debugging aid).
-DEBUG_PLOT_NSID = 10032620
+DEBUG_PLOT_NSID = 666
 # Probability of plotting any other visible landmark when show_figures is on.
 PLOT_PROBABILITY = 0.02
 # Run the garbage collector every this many batches.
