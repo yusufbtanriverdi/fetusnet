@@ -8,7 +8,6 @@ import torch
 import torchio as tio
 from torch.utils.data import Dataset
 
-
 def extract_image(filename, index_order='F'):
     """Extract the image into a 3D numpy array [x, y, z] or [z, y, x]. 
     Args:
@@ -167,18 +166,12 @@ class MyDataset(Dataset):
             spacings = np.array([header['space directions'][0, 0], 
                           header['space directions'][1, 1], 
                           header['space directions'][2, 2]])
-            
+        # Create a visibility mask
+        vis_t = torch.ones((len(self.lmks),))            
         # Extract the coordinates for the specified landmark
         for i, lmk in enumerate(self.lmks):
             if lmk not in landmark_df['label'].values:
                 raise ValueError(f"Landmark '{lmk}' not found in {landmark_path}")
-
-            # Surprise the model!
-            # if lmk in ['enL']:
-            #     landmark_row = landmark_df[landmark_df['label'] == 'enR']
-            # elif lmk in ['enR']:
-            #     landmark_row = landmark_df[landmark_df['label'] == 'enL']       
-            # else: 
             landmark_row = landmark_df[landmark_df['label'] == lmk]
            
             if landmark_row.empty:
@@ -195,12 +188,11 @@ class MyDataset(Dataset):
                 )  # Add dimension e.g, L, T, D, H, W
             
             target[i][0], target[i][1] = heatmap, distance  # Assign the generated target to the corresponding landmark index
-            # plot_heatmaps_slices_from_coord([target[i][0], target[i][1], 1-target[i][0]], coord.numpy())
-            # print(target.shape)
+            if lmk not in self.dataframe.loc[idx, 'visibles']:
+                vis_t[i] = 0 
         # Ensure transformations are provided
         if self.transformations is None:
             raise ValueError("Transformations are required but not provided.")
-
         # Apply transformations and create a TorchIO Subject
         subject = tio.Subject(
             image=self.transformations(tio.ScalarImage(tensor=image_tensor)),  # Apply transformations to the image
@@ -211,6 +203,7 @@ class MyDataset(Dataset):
             coords = coord_tensor,  # Coordinates of landmarks
             lmk=self.lmks,  # List of landmarks
             visibles=self.dataframe.loc[idx, 'visibles'],  # Visibility flag list for landmarks.
+            vis_t=vis_t, # List of visible landmarks categorical to numerical (ordered by input targets)
             week=self.dataframe.loc[idx, 'week'],  # Metadata: patient ID
         )
 

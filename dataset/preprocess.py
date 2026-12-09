@@ -14,13 +14,9 @@ from dataset.prepro.config import Config
 from dataset.standardization import standardize_with_gt, standardize_with_model
 from dataset.utils.SonoNet import SonoNet
 from doc.info.template import create_template
-
+from config.parser import LMK_LIST     # Ordered landmark names, used for the label column
 
 def get_table_template():
-    # Ordered landmark names, used for the label column
-    LMK_LIST = ["exR", "enR", "n", "enL", "exL", "acR", "aR", "prn", "aL", "acL", "sn",
-                "chR", "cphR", "ls", "cphL", "chL", "li", "sl", "pg"]
-
     # Column layout follows the 3D Slicer markups fiducial format
     COLUMNS = ["id","x", "y", "z", "ow", "ox", "oy", "oz", "vis", "sel", "lock",
             "label", "desc", "associatedNodeID"]

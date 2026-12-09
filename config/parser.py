@@ -12,6 +12,9 @@ skipped_keys = ["train", "test", "prepare", "preprocess", "rotate", "presplit", 
                 "interactive_plot", "interactive_game"
                 ]
 
+# Ordered landmark names, used for the label column
+LMK_LIST = ["exR", "enR", "n", "enL", "exL", "acR", "aR", "prn", "aL", "acL", "sn",
+            "chR", "cphR", "ls", "cphL", "chL", "li", "sl", "pg"]
 # ==========================================
 # BASE STRUCTURE
 # ==========================================
