@@ -11,7 +11,6 @@ script_weeks: "Create the gestational age histogram figure."
 script_spatial_prior: "Compute the spatial prior of landmark coordinates (CSV, PNG, 3D HTML)."
 script_mean_template: "Compute the mean landmark template (CSV, PNG)."
 test_loaders: "Iterate over train, validation, and test loaders as a sanity check."
-test_pipe: "Dry run of the full pipeline for debugging."
 interactive_plot: "Open an interactive 3D scene with the ground truth and predicted landmarks."
 interactive_game: "Open the interactive 3D game mode for landmark placement."
 

@@ -234,7 +234,8 @@ if params.mode == 'preprocess':
     
 logger.info(f"Main dataframe path: {main_dataframe_path}")
 logger.info(f"Total number of input in  dataframe: {len(scans_df)}")
-logger.info(f"Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
+if 'set' in scans_df.keys():
+    logger.info(f"Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
 
 if params.mode == 'script_weeks':
     logger.info("Running script_weeks_fig.py")
@@ -259,7 +260,8 @@ if params.mode == 'test_loaders':
 logger.info(f"I am cleaning the dataframe from non-existing files and nonfrontal cases... {len(scans_df)}")
 scans_df = update_dataframe(scans_df, params)
 logger.info(f"After cleaning, total number of input in dataframe: {len(scans_df)}")
-logger.info(f"!__[U]__! Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
+if 'set' in scans_df.keys():
+    logger.info(f"!__[U]__! Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
 
 if params.mode in ['script_generate', 'interactive_plot', 'interactive_game']:
     logger.info("Running one of the interactive modes...")
@@ -392,7 +394,9 @@ if params.mode == 'test':
     scans_df.loc[scans_df['npid'].isin(params.test_patients), "set"] = 2
     # Filter test patients of 3dfetus first
     if params.validation.filter_3dFetusTest: 
-        scans_df = scans_df[scans_df["TEST_LIST_GA"] == 1]
+        scans_df = scans_df[scans_df["test_3DFetus"]]
+        scans_df['set'] = 2
+        print(scans_df)
         logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(scans_df)} \n Check the the number of remaining test samples in the next lines.")
     # Filter test patients first, then fall back to the entire test subset, then to the val subset.
     test_dl = get_test_dl(scans_df.loc[scans_df['npid'].isin(params.test_patients)], params, transformations=transformations)

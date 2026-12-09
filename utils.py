@@ -236,9 +236,9 @@ def update_dataframe(dataframe, params):
     dataframe = dataframe[mask].reset_index(drop=True)
     
     # Clear nonfrontal
-    dataframe = dataframe[~dataframe['nonfrontal_after_rot']].reset_index(drop=True)
+    # dataframe = dataframe[~dataframe['nonfrontal_after_rot']].reset_index(drop=True)
     # Clear set = -1 
-    dataframe = dataframe[dataframe['set'] != -1].reset_index(drop=True)
+    # dataframe = dataframe[dataframe['set'] != -1].reset_index(drop=True)
     
     return dataframe
 
