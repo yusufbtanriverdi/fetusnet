@@ -30,6 +30,7 @@ from scripts.script_mean_template import plot_mean_volume
 from scripts.script_spatial_prior import plot_spatial_prior
 from scripts.script_weeks_fig import create_weeks_plot
 from utils import (
+    check_lmks_match_checkpoint,
     create_experiment_id,
     log_epoch_to_wandb,
     namespace_to_dict,
@@ -130,6 +131,8 @@ torch.backends.cudnn.benchmark = params.repro.benchmark  # Disable auto-tuning (
 params_as_dict = namespace_to_dict(params)  # or: params.__dict__ if vars() doesn't work
 if params.mode in ['test', 'interactive_plot', 'interactive_game'] or params.resume:
     experiment_dir = params.checkpoint
+    # Channel i of the model is landmark i of training, so the order must match.
+    check_lmks_match_checkpoint(params.lmks, experiment_dir)
 else:
     experiment_dir, experiment_name = create_experiment_id(params.prefix)
     # Write to JSON

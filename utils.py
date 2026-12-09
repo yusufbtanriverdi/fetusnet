@@ -1,9 +1,11 @@
 import datetime
 import json
+import logging
 import os
 from types import SimpleNamespace
 
 import wandb
+import yaml
 
 
 def flatten_namespace_to_dict(ns, prefix=""):
@@ -31,6 +33,62 @@ def namespace_to_dict(ns):
         return [namespace_to_dict(item) for item in ns]
     else:
         return ns
+
+
+def read_saved_lmks(experiment_dir):
+    """
+    Read the landmark list that an experiment was trained with.
+
+    Supports the new top-level `lmks` key and the old `target: lmks:` layout.
+
+    Args:
+        experiment_dir (str): Experiment directory that contains params.yaml.
+
+    Returns:
+        list or None: Saved landmark names, or None if params.yaml or the key is missing.
+    """
+    params_path = os.path.join(experiment_dir, 'params.yaml')
+    if not os.path.exists(params_path):
+        return None
+    with open(params_path, 'r') as f:
+        saved = yaml.safe_load(f) or {}
+    if 'lmks' in saved:
+        return saved['lmks']
+    return (saved.get('target') or {}).get('lmks')
+
+
+def check_lmks_match_checkpoint(lmks, experiment_dir):
+    """
+    Make sure the current landmark order equals the one used for training.
+
+    Output channel i of the model is landmark i of the training list, so a different
+    order silently scores every channel against the wrong landmark.
+
+    Args:
+        lmks (list): Landmark names in the current config.
+        experiment_dir (str): Experiment directory of the checkpoint.
+
+    Raises:
+        ValueError: If the saved list differs from the current one, in content or order.
+    """
+    saved_lmks = read_saved_lmks(experiment_dir)
+    if saved_lmks is None:
+        logging.getLogger(__name__).warning(
+            f"No saved landmark list found in {experiment_dir}/params.yaml. "
+            "Cannot verify that the landmark order matches training."
+        )
+        return
+    if list(saved_lmks) != list(lmks):
+        mismatches = [(i, a, b) for i, (a, b) in enumerate(zip(saved_lmks, lmks)) if a != b]
+        raise ValueError(
+            "Landmark list differs from the one used for training "
+            f"({experiment_dir}/params.yaml).\n"
+            f"  trained with: {list(saved_lmks)}\n"
+            f"  current:      {list(lmks)}\n"
+            f"  first differences (index, trained, current): {mismatches[:5]}\n"
+            "Fix `lmks` in config/default.yaml or pass --lmks=[...] in the trained order."
+        )
+
 
 def create_experiment_id(prefix, create_directory=True):
     """
