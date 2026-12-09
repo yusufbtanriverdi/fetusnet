@@ -14,55 +14,7 @@ from dataset.prepro.config import Config
 from dataset.standardization import standardize_with_gt, standardize_with_model
 from dataset.utils.SonoNet import SonoNet
 from doc.info.template import create_template
-from config.parser import LMK_LIST     # Ordered landmark names, used for the label column
-
-def get_table_template():
-    # Column layout follows the 3D Slicer markups fiducial format
-    COLUMNS = ["id","x", "y", "z", "ow", "ox", "oy", "oz", "vis", "sel", "lock",
-            "label", "desc", "associatedNodeID"]
-    # Numeric zeros for every column, indexed 0..n-1
-    n_lmk = len(LMK_LIST)
-    template_table = pd.DataFrame(
-        data=np.zeros((n_lmk, len(COLUMNS))),
-        columns=COLUMNS,
-    )
-    # Text columns: ordered labels, empty desc
-    template_table["label"] = LMK_LIST
-    template_table["desc"] = ""
-    template_table["id"] = np.arange(n_lmk)
-    template_table["vis"] = np.ones((n_lmk,), dtype=int)
-    return template_table
-    
-def get_spacing(header):
-    """
-    Extract voxel spacing from the NRRD header.
-
-    Use the first three values from 'spacings' when available. If that
-    operation fails, use the diagonal entries of 'space directions'.
-    """
-    try:
-        spacing = header.get("spacings")[:3]
-
-    except TypeError as _:
-        spacing = np.array([
-            header["space directions"][0, 0],
-            header["space directions"][1, 1],
-            header["space directions"][2, 2],
-        ])
-
-    return spacing
-
-def get_matrix_of_lmks(landmarks_df):
-    """
-    Convert the DataFrame of landmarks into a matrix in LPS (Left-Posterior-Superior) format.
-    """
-    x = abs(landmarks_df['x'].values)  # Flip x for LPS
-    y = abs(landmarks_df['y'].values)  # Flip y for LPS
-    z = abs(landmarks_df['z'].values)
-    # Stack them together
-    coords = np.array([x, y, z])
-    
-    return np.column_stack(coords).astype(np.float32)
+from dataset.utils.toolbox import save_landmarks, get_spacing, get_table_template, get_matrix_of_lmks
 
 def filter_3d_image(volume, filter_size=3, mode='reflect'):
     """
@@ -73,39 +25,6 @@ def filter_3d_image(volume, filter_size=3, mode='reflect'):
     # Apply filtering for smoothing
     return ndimage.convolve(volume, low_pass_filter, mode=mode)
 
-def save_transformed_landmarks(Lhat, lmk, output_csv_path, output_fscv_path):
-    """
-    Save transformed landmarks to CSV and FCSV files with predefined header lines.
-
-    Parameters:
-    - Lhat (np.ndarray): Array containing transformed landmark coordinates.
-    - lmk (pd.DataFrame): DataFrame to copy structure from.
-    - output_path (str): Directory path to save the files.
-    - name (str): Base name for the output files.
-    """
-    # Copy structure of landmarks and update with transformed coordinates
-    Lhat_df = lmk.copy()
-    for idx in range(Lhat.shape[0]):
-        Lhat_df.loc[idx, ['x', 'y', 'z']] = Lhat[idx, :]
-
-    # Save CSV file
-    Lhat_df.to_csv(output_csv_path, index=False)
-
-    # Define the predefined lines for FCSV format
-    predefined_lines = [
-        "# Markups fiducial file version = 5.2\n",
-        "# CoordinateSystem = LPS\n",
-        "# columns = id,x,y,z,ow,ox,oy,oz,vis,sel,lock,label,desc,associatedNodeID\n"
-    ]
-
-    # Save FCSV file with predefined lines
-    fcsv_path = output_fscv_path
-    with open(fcsv_path, 'w') as f:
-        # Write predefined lines
-        f.writelines(predefined_lines)
-        
-        # Write each row as a comma-separated string
-        f.writelines(','.join(map(str, row.values)) + '\n' for index, row in Lhat_df.iterrows())
 
 def initialize_gtpp_model(device, checkpoint_path):
     """
@@ -126,6 +45,7 @@ def initialize_gtpp_model(device, checkpoint_path):
     model.eval()
     return model
 
+
 def downsample_volume(volume, spacing, downsample):
     """
     Apply the original stride-based volume downsampling.
@@ -139,7 +59,6 @@ def downsample_volume(volume, spacing, downsample):
         0:volume.shape[1]:downsample,
         0:volume.shape[2]:downsample,
     ]
-
     return volume, spacing
 
 def pad_volume(volume, landmarks_pix, desired_size):
@@ -232,7 +151,7 @@ def do_nothing(volume, spacing, landmarks_mm, landmarks_table, save_im_path, sav
         header=template,
         index_order=index_order
     )
-    save_transformed_landmarks(
+    save_landmarks(
         landmarks_mm,
         landmarks_table,
         save_csv_path,
@@ -278,7 +197,7 @@ def SonoNet_preprocess(volume, spacing, landmarks_mm, landmarks_table, save_im_p
         index_order=index_order
     )
     
-    save_transformed_landmarks(
+    save_landmarks(
         landmarks_pix * spacing,
         landmarks_table,
         save_csv_path,
@@ -307,7 +226,7 @@ def fix_size(volume, spacing, landmarks_mm, landmarks_table, save_im_path, save_
         header=template,
         index_order=index_order
     )
-    save_transformed_landmarks(
+    save_landmarks(
         landmarks_pix * spacing,
         landmarks_table,
         save_csv_path,
@@ -339,7 +258,7 @@ def resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_pat
         header=template,
         index_order=index_order
     )
-    save_transformed_landmarks(
+    save_landmarks(
         landmarks_pix * spacing,
         template_table,
         save_csv_path,

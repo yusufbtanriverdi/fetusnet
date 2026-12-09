@@ -13,8 +13,9 @@ from doc.info.template import create_template
 from net.loss.losses import EucEMDLoss, SoftmaxCELoss, SSELoss
 from net.plot.curves import compute_aela, plot_aela_figure
 from net.plot.heatmaps import plot_heatmaps_slices_from_coord
-from net.postprocess.save_fscv_csv import save_fscv_csv
+from dataset.preprocess import get_table_template
 from net.postprocess.where_is_landmark import get_peak_location
+from dataset.utils.toolbox import save_landmarks
 
 # Sample id that is always plotted when show_figures is on (debugging aid).
 DEBUG_PLOT_NSID = 10032620
@@ -134,14 +135,14 @@ class EvalRecorder:
         target_heatmap = targets[0, :, 0]
         distance_map = targets[0, :, 1]
 
-        # Landmark coordinates as .fcsv for 3D Slicer / ImFusion.
-        save_fscv_csv(
-            out=os.path.join(self.output_dir, f"{nsid}"),
-            coords=pred_coords.cpu().numpy(),
-            selected_lmks=self.lmks,
-            spacing=spacing,
+        template_table = get_table_template()
+        # Landmark coordinates as .fcsv for 3D Slicer.
+        save_landmarks(
+            pred_coords.cpu().numpy() * spacing,
+            template_table,
+            os.path.join(self.output_dir, f"{nsid}.csv"),
+            os.path.join(self.output_dir, f"{nsid}.fcsv"),
         )
-
         # AELA curves of this sample.
         self.curves[:, batch_ind, :] = compute_sample_aela(
             output_heatmap, target_coords, distance_map, self.lmks, visibles,
@@ -263,14 +264,19 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
         dict: Updated wandb_steps.
         pd.DataFrame: One row per sample with nsid, loss, dmean and dmean_<lmk> columns.
     """
+    # Set the model on evaluation mode
     model.eval()
 
+    # Initialize running loss
     running_loss = 0.0
-    n_processed = 0
-    ep_scores = []
+
+    # Create a progress bar for the DataLoader
     t = tqdm(loader, desc="Validating...", total=len(loader)) if progress_bar else loader
 
+    n_processed = 0
+    ep_scores = []
     recorder = None
+
     if eval:
         recorder = EvalRecorder(lmks, len(loader), experiment_dir, device, detector, check_visibility, kwargs)
 
