@@ -68,7 +68,7 @@ training:
   num_fts: 32
 
 validation:
-  batch_size: 1
+  batch_size: 2
   check_vis: true
   filter_3dFetusTest: false
   use_model: "last"
