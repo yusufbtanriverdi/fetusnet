@@ -285,7 +285,7 @@ python fetusnet.py \
   --validation.radius_num=100 \
   --validation.save_outputs=True \
   --validation.save_targets=True \
-  --validation.show_figures=False
+  --validation.save_figures=False
 ```
 
 If the selected `test_patients` are not found, the script falls back to the full test subset. Evaluation results are saved in the checkpoint directory, and per-landmark output/target NRRDs are saved under:

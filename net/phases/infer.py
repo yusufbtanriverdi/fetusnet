@@ -16,9 +16,9 @@ from net.plot.curves import compute_aela, plot_aela_figure
 from net.plot.heatmaps import plot_heatmaps_slices_from_coord
 from net.postprocess.where_is_landmark import get_peak_location
 
-# Sample id that is always plotted when show_figures is on (debugging aid).
+# Sample id that is always plotted when save_figures is on (debugging aid).
 DEBUG_PLOT_NSID = 666
-# Probability of plotting any other visible landmark when show_figures is on.
+# Probability of plotting any other visible landmark when save_figures is on.
 PLOT_PROBABILITY = 0.02
 # Run the garbage collector every this many batches.
 GC_EVERY = 50
@@ -90,9 +90,9 @@ def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t
     return curves
 
 
-def should_plot_landmark(nsid, show_figures):
+def should_plot_landmark(nsid, save_figures):
     """Decide whether to plot the loss maps of a landmark (random or debug sample)."""
-    return show_figures and (random.random() < PLOT_PROBABILITY or nsid == DEBUG_PLOT_NSID)
+    return save_figures and (random.random() < PLOT_PROBABILITY or nsid == DEBUG_PLOT_NSID)
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ class EvalRecorder:
         self.radius_eval = options.get('radius_eval', 40)
         self.save_targets = options.get('save_targets', False)
         self.save_outputs = options.get('save_outputs', False)
-        self.show_figures = options.get('show_figures', False)
+        self.save_figures = options.get('save_figures', False)
         self.loss_params = options.get('loss_params')
 
         self.output_dir = os.path.join(experiment_dir, "eval")
@@ -121,7 +121,7 @@ class EvalRecorder:
         self.curves = torch.full((len(lmks), num_batches, self.radius_num), torch.nan)
 
         # Loss modules for the figures are built once, not per plotted landmark.
-        if self.show_figures:
+        if self.save_figures:
             self.sse = SSELoss(**self.loss_params)
             self.sce = SoftmaxCELoss(**self.loss_params)
             self.emd = EucEMDLoss(**self.loss_params)
@@ -170,7 +170,7 @@ class EvalRecorder:
         """Plot prediction, target and loss component maps for randomly selected landmarks."""
         selected = [
             i for i in range(len(self.lmks))
-            if vis_t[i] > 0 and should_plot_landmark(nsid, self.show_figures)
+            if vis_t[i] > 0 and should_plot_landmark(nsid, self.save_figures)
         ]
         if not selected:
             return
@@ -256,7 +256,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
         experiment_dir (str): Experiment directory. Outputs go to <experiment_dir>/eval when eval=True.
         check_visibility (bool): Score only landmarks annotated in each sample.
         eval (bool): Whether to save outputs, AELA curves and figures.
-        **kwargs: radius_num, radius_eval, save_targets, save_outputs, show_figures, loss_params.
+        **kwargs: radius_num, radius_eval, save_targets, save_outputs, save_figures, loss_params.
 
     Returns:
         float: Average loss over processed samples.

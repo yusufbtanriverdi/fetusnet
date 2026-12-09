@@ -77,8 +77,8 @@ validation:
   radius_num: 100
   save_outputs: false
   save_targets: false
+  save_figures: true
   progress_bar: true
-  show_figures: true
 
 gh:
   alpha: 3

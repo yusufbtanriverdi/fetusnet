@@ -5,3 +5,4 @@ python fetusnet.py \
   --ds.dataframe="sinMaternitat__fold0" \
   --device="cuda" \
   --checkpoint="runs/2026-05-19/kendall6/" \
+  --validation.detector="argmax"

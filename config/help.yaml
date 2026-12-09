@@ -78,7 +78,7 @@ validation:
   save_outputs: "Save predicted heatmaps to the experiment directory."
   save_targets: "Save target heatmaps to the experiment directory."
   progress_bar: "Show a tqdm progress bar during evaluation."
-  show_figures: "Display evaluation figures."
+  save_figures: "Display evaluation figures."
 
 gh:
   alpha: "Spread of the Gaussian heatmap around each landmark."
