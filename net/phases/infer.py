@@ -76,14 +76,14 @@ def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, c
 
 
 def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t,
-                        check_vis, spacing, diameters, detector, device):
+                        check_vis, spacing, radii, detector, device):
     """
     Compute the AELA curve of every landmark of one sample.
 
     Returns:
-        torch.Tensor: Curves of shape (L, len(diameters)). Non-scored landmarks are NaN.
+        torch.Tensor: Curves of shape (L, len(radii)). Non-scored landmarks are NaN.
     """
-    curves = torch.full((len(lmks), len(diameters)), torch.nan)
+    curves = torch.full((len(lmks), len(radii)), torch.nan)
     # Landmarks to score: all of them, or only the annotated ones.
     scored = vis_t.bool().tolist() if check_vis else [True] * len(lmks)
     for i in range(len(lmks)):
@@ -91,7 +91,7 @@ def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t
             continue
         curves[i] = compute_aela(
             output_heatmap[i].unsqueeze(0), target_coords[i], distance_map[i],
-            spacing=spacing, diameters=diameters, save_dir=None,
+            spacing=spacing, radii=radii, save_dir=None,
             detector=detector, show=False, device=device,
         )
     return curves
@@ -149,8 +149,8 @@ class EvalRecorder:
 
         self.output_dir = os.path.join(experiment_dir, "eval")
         os.makedirs(self.output_dir, exist_ok=True)
-        # Ball diameters in mm, the x-axis of every curve.
-        self.diameters = torch.linspace(0, self.radius_eval, self.radius_num)
+        # Ball radii in mm, the x-axis of every curve. Same grid as scripts/script_curve_fig.py.
+        self.radii = torch.linspace(1, self.radius_eval, self.radius_num)
 
         # NaN (not zero) so skipped samples do not bias the nanmean of the curves.
         self.curves = torch.full((len(lmks), num_samples, self.radius_num), torch.nan)
@@ -194,7 +194,7 @@ class EvalRecorder:
         """Compute the AELA curve of every landmark of the sample and store it."""
         self.curves[:, sample_ind, :] = compute_sample_aela(
             output_heatmap, sample.target_coords, distance_map, self.lmks, sample.vis_t,
-            self.check_vis, get_isotropic_spacing(sample.spacings), self.diameters,
+            self.check_vis, get_isotropic_spacing(sample.spacings), self.radii,
             self.detector, self.device,
         )
 
@@ -259,7 +259,7 @@ class EvalRecorder:
         for i, lmk in enumerate(self.lmks):
             mean_curve = self.curves[i].nanmean(dim=0)
             np.savetxt(os.path.join(self.output_dir, f"{lmk}_curve_mean.csv"), mean_curve, delimiter=",")
-            plot_aela_figure(self.diameters, mean_curve,
+            plot_aela_figure(self.radii, mean_curve,
                              save_dir=os.path.join(self.output_dir, f"{lmk}_curve_mean.png"))
         gc.collect()
 
