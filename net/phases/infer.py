@@ -13,10 +13,10 @@ from tqdm import tqdm
 
 from dataset.utils.toolbox import get_table_template, save_landmarks
 from doc.info.template import create_template
-from net.loss.losses import EucEMDLoss, SoftmaxCELoss, SSELoss
-from net.plot.heatmaps import plot_heatmaps_slices_from_coord
 from net.evaluation.aela import compute_aela, plot_aela_figure
 from net.evaluation.peak import get_peak_location
+from net.loss.losses import EucEMDLoss, SoftmaxCELoss, SSELoss
+from net.plot.heatmaps import plot_heatmaps_slices_from_coord
 
 # Sample id that is always plotted when save_figures is on (debugging aid).
 DEBUG_PLOT_NSID = 10032620
@@ -120,11 +120,13 @@ def get_isotropic_spacing(spacings):
     Reduce per-axis spacings to the scalar that compute_aela needs.
 
     Args:
-        spacings (torch.Tensor): Voxel size in mm per axis, shape (3,).
+        spacings (torch.Tensor or array-like): Voxel size in mm per axis, shape (3,).
 
     Returns:
         float: Spacing of the first axis. Warns if the voxels are anisotropic.
     """
+    # The loader may hand over numpy arrays, so convert before using tensor methods.
+    spacings = torch.as_tensor(spacings, dtype=torch.float32)
     if not torch.allclose(spacings, spacings[0].expand_as(spacings)):
         warnings.warn(f"AELA assumes isotropic voxels, got spacings {spacings.tolist()}.")
     return float(spacings[0])
@@ -328,7 +330,8 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
             images = batch['image']['data'].to(device)
             targets = batch['target'].to(device)
             batch_size = len(images)
-            spacings = batch['spacings']  # (B, 3) voxel size in mm per axis.
+            # (B, 3) voxel size in mm per axis. The loader may return numpy, so make it a tensor once.
+            spacings = torch.as_tensor(batch['spacings'], dtype=torch.float32)
             nsids = batch['name']         # B sample ids.
             vis_t = batch['vis_t']        # (B, L) 1 if annotated else 0.
 

@@ -1,6 +1,8 @@
 import matplotlib.pyplot as plt
 import torch
+
 from net.evaluation.peak import get_peak_location
+
 
 # ---------------------------------------------------------------------------
 # Curves
