@@ -190,6 +190,41 @@ def log_epoch_to_wandb(train_loss, val_loss, ep_scores, global_wandb_steps):
     global_wandb_steps['epoch'] += 1
     return global_wandb_steps
 
+def get_unused_path(path):
+    """
+    Return path, or path with a counter suffix before the extension if it already exists.
+
+    Args:
+        path (str): Desired file path, e.g. 'dir/test_scores.csv'.
+
+    Returns:
+        str: A path that does not exist yet, e.g. 'dir/test_scores_1.csv'.
+    """
+    root, extension = os.path.splitext(path)
+    candidate = path
+    counter = 1
+    while os.path.exists(candidate):
+        candidate = f"{root}_{counter}{extension}"
+        counter += 1
+    return candidate
+
+def save_test_scores(test_scores, experiment_dir):
+    """
+    Save per-sample test scores and their mean over samples, never overwriting earlier files.
+
+    Args:
+        test_scores (pd.DataFrame): One row per sample, with an 'nsid' column.
+        experiment_dir (str): Directory of the experiment.
+
+    Returns:
+        tuple: Paths of the scores file and of the mean scores file.
+    """
+    scores_path = get_unused_path(os.path.join(experiment_dir, "test_scores.csv"))
+    mean_path = get_unused_path(os.path.join(experiment_dir, "test_scores_mean.csv"))
+    test_scores.to_csv(scores_path, index=False)
+    test_scores.drop(['nsid'], axis=1).mean().to_csv(mean_path)
+    return scores_path, mean_path
+
 def update_dataframe(dataframe, params):
     # Construct full file paths by joining base paths with relative paths
     paths = dataframe['mscan'].apply(lambda x: os.path.join(params.ds.sys + params.ds.root, x))
