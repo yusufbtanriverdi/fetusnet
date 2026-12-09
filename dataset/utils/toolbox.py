@@ -1,19 +1,20 @@
+
 import numpy as np
 import pandas as pd
 from config.parser import LMK_LIST     # Ordered landmark names, used for the label column
 
-def get_table_template():
+def get_table_template(lmk_list=LMK_LIST):
     # Column layout follows the 3D Slicer markups fiducial format
     COLUMNS = ["id","x", "y", "z", "ow", "ox", "oy", "oz", "vis", "sel", "lock",
             "label", "desc", "associatedNodeID"]
     # Numeric zeros for every column, indexed 0..n-1
-    n_lmk = len(LMK_LIST)
+    n_lmk = len(lmk_list)
     template_table = pd.DataFrame(
         data=np.zeros((n_lmk, len(COLUMNS))),
         columns=COLUMNS,
     )
     # Text columns: ordered labels, empty desc
-    template_table["label"] = LMK_LIST
+    template_table["label"] = lmk_list
     template_table["desc"] = ""
     template_table["id"] = np.arange(n_lmk)
     template_table["vis"] = np.ones((n_lmk,), dtype=int)
@@ -62,6 +63,7 @@ def save_landmarks(Lhat, Lhat_df, output_csv_path, output_fscv_path):
     - name (str): Base name for the output files.
     """
     # Copy structure of landmarks and update with transformed coordinates
+    Lhat_df = Lhat_df.copy()
     for idx in range(Lhat.shape[0]):
         Lhat_df.loc[idx, ['x', 'y', 'z']] = Lhat[idx, :]
 
