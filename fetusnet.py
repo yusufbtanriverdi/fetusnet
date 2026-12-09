@@ -186,6 +186,8 @@ if params.mode == 'preprocess':
     ct = preprocess_loop(main_dataframe, 
                                        params.prepro.index_order, 
                                        params.ds.sys + params.prepro.save_dir, 
+                                       params.prepro.filter_size,
+                                       params.prepro.filter_mode,
                                        params.prepro.downsampling,
                                        params.prepro.desired_size,
                                        params.prepro.seed_val, 
@@ -193,6 +195,7 @@ if params.mode == 'preprocess':
                                        params.prepro.int_rad, 
                                        params.prepro.checkpoint_path, 
                                        params.device,
+                                       mode=params.prepro.mode, filter=params.prepro.filter,
                                     )
     # Save the preprocessing summary alongside the generated outputs.
     log_path = os.path.join(params.ds.sys + params.prepro.save_dir, "preprocessing_summary.log")

@@ -257,7 +257,7 @@ def SonoNet_preprocess(volume, spacing, landmarks_mm, landmarks_table, save_im_p
     template = create_template(spacing)
     volume, landmarks_pix, cons = pad_volume(volume, landmarks_pix, desired_size) 
     if not cons:
-        return
+        return ct
     model = initialize_gtpp_model(device, checkpoint_path)
     volume = torch.permute(volume, (2, 1, 0))
     volume, landmarks_pix, ct = standardize_with_model(model, device, volume, landmarks_pix, 
@@ -342,7 +342,11 @@ def resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_pat
     )
     return ct
 
-def preprocess_loop(df, index_order, sup_save_dir, downsampling, desired_size, seed_val, test_it, int_rad, checkpoint_path, device):
+def preprocess_loop(df, index_order, sup_save_dir, filter_size, filter_mode, downsampling, desired_size, seed_val, test_it, int_rad, checkpoint_path, device,
+                    mode='do_nothing', filter=True):
+    print(mode)
+    if not mode in ['do_nothing', '3DFetus128', 'resizeFix', 'gtAffine']:
+        raise ValueError("Prepro mode should be one of the following: 'do_nothing', '3DFetus', 'resizeFix', 'gtAffine'.")
     # test_loaders(train_dl)
     landmarks_dir = os.path.join(sup_save_dir, "landmarks")
     volumes_dir = os.path.join(sup_save_dir, "volumes")
@@ -375,20 +379,32 @@ def preprocess_loop(df, index_order, sup_save_dir, downsampling, desired_size, s
         landmarks_mm = get_matrix_of_lmks(landmarks_table)
         save_im_path, save_csv_path, save_lmk_path = os.path.join(sup_save_dir, sample["mscan"]), os.path.join(sup_save_dir, sample["mcsv"]), os.path.join(sup_save_dir, sample["mlmk"])
         if os.path.exists(save_im_path):
+            ct +=1
             continue
-        # do_nothing(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, index_order)
-        # ct = SonoNet_preprocess(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct,
-        #                         device=device, 
-        #                         checkpoint_path=checkpoint_path, 
-        #                         desired_size=desired_size, 
-        #                         seed_val=seed_val, 
-        #                         int_rad=int_rad, 
-        #                         test_it=test_it, 
-        #                         downsample=downsampling
-        #                         )
-        # ct = fix_size(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, 
-        #        desired_size=np.array(desired_size)/2, index_order=index_order, downsample=downsampling*2)
-        ct = resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample["osid"],
+        if filter:
+            volume = filter_3d_image(
+                volume,
+                filter_size,
+                filter_mode,
+            )
+        if mode == 'do_nothing':
+            do_nothing(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, index_order)
+            ct+=1
+        elif mode == '3DFetus128':
+            ct = SonoNet_preprocess(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct,
+                                    device=device, 
+                                    checkpoint_path=checkpoint_path, 
+                                    desired_size=desired_size, 
+                                    seed_val=seed_val, 
+                                    int_rad=int_rad, 
+                                    test_it=test_it, 
+                                    downsample=downsampling
+                                    )
+        elif mode == 'resizeFix':
+            ct = fix_size(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, 
+                desired_size=np.array(desired_size)/2, index_order=index_order, downsample=downsampling*2)
+        elif mode == 'gtAffine':
+            ct = resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample["osid"],
                 desired_size=desired_size, index_order=index_order)        
         t.set_description(f"Images processed ==> {ct}/{i+1} in {datetime.datetime.now()-curr} s. Average computing: {(datetime.datetime.now()-curr)/ct} ")
 

@@ -1,0 +1,134 @@
+# Modes Mapping
+help: "Display this manual and exit."
+train: "Train the model, then evaluate the selected checkpoint on the test set."
+test: "Evaluate a trained checkpoint (checkpoint) on the test patients or test subset."
+prepare: "Scan the raw datasets and build the master info dataframes (pinfo, sinfo)."
+preprocess: "Filter, resample, and align raw volumes and landmarks into the DATA directory."
+presplit: "Create cross-validation fold dataframes and store the set column (0 train, 1 val, 2 test)."
+generate: "Generate Gaussian heatmap targets (.nrrd) for the test patients."
+script_concept: "Create the conceptual figure of the EMD-regularized discretization."
+script_weeks: "Create the gestational age histogram figure."
+script_spatial_prior: "Compute the spatial prior of landmark coordinates (CSV, PNG, 3D HTML)."
+script_mean_template: "Compute the mean landmark template (CSV, PNG)."
+test_loaders: "Iterate over train, validation, and test loaders as a sanity check."
+test_pipe: "Dry run of the full pipeline for debugging."
+interactive_plot: "Open an interactive 3D scene with the ground truth and predicted landmarks."
+interactive_game: "Open the interactive 3D game mode for landmark placement."
+
+# Active Mode Selector
+mode: "Active mode, given by name (e.g. train) or by number (e.g. 1). Falls back to help."
+
+loss:
+  eps: "Small constant for numerical stability inside the loss."
+  sigmoid: "Apply a sigmoid to the network outputs before computing the loss."
+  w: "Weight of the EMD regularization term."
+  normalize_targets: "Normalize each target heatmap so that it sums to one."
+  reduction: "How to reduce the loss over the batch: mean, sum, or none."
+
+optimizer:
+  lr: "Learning rate."
+  sgd:
+    momentum: "Momentum used when the optimizer is sgd."
+
+prepro:
+  mode: "Preprocessing mode."
+  label_dir: "Path to the ground truth standard plane file. Currently not read: resample_GTaffine uses a hardcoded doc/info//gt.txt."
+  save_dir: "Output directory for processed volumes, landmark CSV files, and FCSV files, created if missing."
+  index_order: "Index order for reading and writing nrrd files (F or C)."
+  filter: "Whether to low-pass filter or not."
+  filter_size: "Kernel size of the 3D mean filter. Currently unused: the filter call is commented out in the active loop."
+  filter_mode: "Boundary handling of the 3D mean filter (e.g. reflect). Currently unused."
+  bspline:
+    spacing: "Target voxel spacing in mm for B-spline resampling. Currently not read: resample_GTaffine uses its default [1.0, 1.0, 1.0]."
+    size: "Target volume size in voxels after B-spline resampling. Currently not read."
+  downsampling: "Stride downsampling factor. Used only by the SonoNet path, which is currently commented out."
+  desired_size: "Output size in voxels passed to resample_GTaffine. Also the padding size on the SonoNet path."
+  seed_val: "Random seed of the SonoNet plane detector. Used only when the SonoNet path is enabled."
+  test_it: "Number of iterative refinement steps of the SonoNet plane detector. Used only when enabled."
+  int_rad: "Start SonoNet from a random initial plane instead of the identity plane. Used only when enabled."
+  checkpoint_path: "Path to the SonoNet checkpoint. Used only when the SonoNet path is enabled."
+
+repro:
+  model_seed: "Seed for Python, NumPy, and PyTorch (model initialization)."
+  generator_seed: "Seed for the training data loader generator (shuffling)."
+  deterministic: "Force deterministic CUDA algorithms."
+  benchmark: "Enable cuDNN auto-tuning. Faster but not reproducible."
+
+training:
+  architecture: "Backbone architecture (resunet3d)."
+  batch_size: "Training batch size."
+  epochs: "Number of training epochs."
+  optimizer: "Optimizer to use: adam or sgd."
+  loss: "List of loss functions: sse, softmaxce, eucEMD."
+  mnl: "Weight multiple losses with learned noise parameters (Kendall's multi-noise loss)."
+  lambdas: "Fixed weights for each loss in the loss list."
+  num_workers: "Number of data loading workers for training."
+  progress_bar: "Show a tqdm progress bar during training."
+  rescale_inputs: "Rescale input intensities to the range 0 to 1."
+  num_fts: "Number of base feature channels of the backbone."
+
+validation:
+  batch_size: "Validation and test batch size."
+  check_visibility: "Skip landmarks that are not annotated in a scan when scoring."
+  filter_3dFetusTest: "Restrict evaluation to the 3D fetus test subset."
+  use_model: "Checkpoint used for evaluation: best or last."
+  detector: "Landmark extraction method from heatmaps: argmax, com, or dsnt."
+  radius_eval: "Maximum radius in mm for the expected local accuracy curve."
+  radius_num: "Number of radii sampled for the expected local accuracy curve."
+  save_outputs: "Save predicted heatmaps to the experiment directory."
+  save_targets: "Save target heatmaps to the experiment directory."
+  progress_bar: "Show a tqdm progress bar during evaluation."
+  show_figures: "Display evaluation figures."
+
+gh:
+  alpha: "Spread of the Gaussian heatmap around each landmark."
+  eps: "Heatmap values below this threshold are set to zero."
+  clip: "Clip very low heatmap values."
+  mask: "Zero the heatmap where the input volume is empty."
+
+wandb:
+  log: "Enable Weights & Biases logging."
+  wandbpro: "Weights & Biases project name."
+
+ds:
+  dataframe: "Name of the split dataframe CSV (without extension), e.g. a fold file."
+  root: "Dataset directory containing processed data, relative to ds.sys."
+  sys: "System root path, e.g. an external drive."
+  source: "Directory of the raw datasets, relative to ds.sys."
+  index_order: "Index order used when reading nrrd volumes (F or C)."
+
+target:
+  lmks: "List of facial landmarks to detect. One output channel per landmark."
+
+num_workers: "Number of data loading workers."
+device: "Computation device: cuda or cpu."
+prefix: "Experiment name prefix. A counter suffix is added if the name already exists."
+resume: "Resume training from the checkpoint."
+checkpoint: "Path to an experiment directory containing the checkpoint."
+test_patients: "List of patient IDs (npid) reserved for testing, generation, and plotting."
+
+split:
+  n: "Number of cross-validation folds."
+  test_ds: "Datasets reserved for testing."
+  train_val_ds: "Datasets used for training and validation."
+
+script:
+  fig_size: "Figure size in inches [width, height]."
+  save_dir: "Output directory for generated figures."
+  temp_dir: "Directory for temporary files."
+  concept:
+    num_samples: "Number of samples for the concept figure."
+  spatial_prior:
+    recompute: "Recompute the spatial prior even if outputs already exist."
+    df_name: "Output CSV file name for spatial prior coordinates."
+    fig_name: "Output PNG file name for the spatial prior plot."
+    html_name: "Output HTML file name for the interactive 3D spatial prior plot."
+    validation: "Use the validation subset when computing the prior."
+    progress_bar: "Show a progress bar while computing."
+    exp_dir: "Experiment directory to read predictions from. False disables it."
+  mean_template:
+    recompute: "Recompute the mean template even if outputs already exist."
+    df_name: "Output CSV file name for the mean template coordinates."
+    fig_name: "Output PNG file name for the mean template plot."
+    progress_bar: "Show a progress bar while computing."
+    validation: "Use the validation subset when computing the template."

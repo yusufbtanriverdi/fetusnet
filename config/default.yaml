@@ -31,12 +31,13 @@ optimizer:
     momentum: 0.9
 
 prepro:
+  mode: "do_nothing"
   label_dir: "doc/info/gt.txt"
   save_dir: "DATA/"
   index_order: "F"
-  filter:
-    filter_size: 3
-    mode: "reflect"
+  filter: True
+  filter_size: 3
+  filter_mode: "reflect"
   bspline:
     spacing: [1.0, 1.0, 1.0]
     size: [128, 128, 128]
