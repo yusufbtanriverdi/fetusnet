@@ -6,6 +6,7 @@ from tqdm import tqdm
 
 from dataset.MyDataset import extract_image
 
+
 def get_file_list(txt_file):
     """Get a list of filenames.
 
@@ -72,9 +73,6 @@ def prepare(params):
             ds_id = '1'
             raw_files = params.ds.sys + params.ds.source + dataset
             casos = os.listdir(os.path.join(raw_files, 'Casos'))
-            ds_dict = {'ds_id': ds_id, 
-                       'ds': dataset,
-                       'num_casos': len(casos)}
             # Iterate over patient folders with progress bar
             for caso in tqdm(casos, total=len(casos), desc='--------------------Scanning subfolders (Casos)..................'):
                 caso_id = '0' + str(caso) if int(caso) >= 10 else '00' + str(caso)
@@ -169,7 +167,7 @@ def prepare(params):
                                 scan_dict['csv_found'] = False
                             try: 
                                 pd.read_csv(scan_dict['_fcsv'])
-                            except Exception:
+                            except FileNotFoundError as _:
                                 scan_dict['csv_found'] = False
 
                         scan_dict['lmks_found'] = lmks_found
@@ -198,9 +196,6 @@ def prepare(params):
             ds_id = '2'
             raw_files = params.ds.sys + params.ds.source + dataset
             casos = os.listdir(os.path.join(raw_files))
-            ds_dict = {'ds_id': ds_id, 
-                       'ds': dataset,
-                       'num_casos': len(casos)}
             # Iterate over patient folders with progress bar
             for caso in tqdm(casos, total=len(casos), desc='--------------------Scanning subfolders (Casos)..................'):
                 caso_id = str(caso).split('A')[-1]
@@ -294,7 +289,7 @@ def prepare(params):
                                 scan_dict['csv_found'] = False
                             try: 
                                 pd.read_csv(scan_dict['_fcsv'])
-                            except Exception:
+                            except FileNotFoundError as _:
                                 scan_dict['csv_found'] = False
                             
                         scan_dict['lmks_found'] = lmks_found
@@ -418,7 +413,7 @@ def prepare(params):
                                 scan_dict['csv_found'] = False
                             try: 
                                 pd.read_csv(scan_dict['_fcsv'])
-                            except Exception:
+                            except FileNotFoundError as _:
                                 scan_dict['csv_found'] = False
                         scan_dict['lmks_found'] = lmks_found
                         if lmks_found:                         

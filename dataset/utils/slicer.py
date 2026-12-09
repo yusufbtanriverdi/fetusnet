@@ -1,9 +1,11 @@
 import gc
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 from dataset.utils.affine import affine_grid_generator_3D
+
 
 def affine_grid_transform(moving_image, theta):
     N, D, H, W = moving_image.shape

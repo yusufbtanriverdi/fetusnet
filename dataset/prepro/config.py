@@ -1,8 +1,8 @@
-import torch 
+import torch
 
 torch.pi = torch.acos(torch.zeros(1)).item() * 2
 
-class Config(object):
+class Config:
     """Training configurations."""
     limit_translation = 0.5
     net = 'SN16'

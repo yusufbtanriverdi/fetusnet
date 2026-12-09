@@ -1,11 +1,13 @@
 import os
 import warnings
-import numpy as np
+
 import nrrd
+import numpy as np
 import pandas as pd
 import torch
 import torchio as tio
 from torch.utils.data import Dataset
+
 
 def extract_image(filename, index_order='F'):
     """Extract the image into a 3D numpy array [x, y, z] or [z, y, x]. 
@@ -161,7 +163,7 @@ class MyDataset(Dataset):
         coord_tensor = torch.zeros((len(self.lmks), 3), dtype=torch.float32)  # Initialize coordinates tensor
         try:
             spacings = header.get('spacings')[:3]
-        except:
+        except KeyError as _:
             spacings = np.array([header['space directions'][0, 0], 
                           header['space directions'][1, 1], 
                           header['space directions'][2, 2]])
@@ -267,7 +269,7 @@ def get_train_val_dl(splitted_dataframe, params, transformations):
         transformations,                              # Preprocessing transformations
     )
 
-    if not len(train_ds) == 0:
+    if len(train_ds) != 0:
         # Create DataLoaders for training and validation datasets
         train_dl = tio.SubjectsLoader(
             dataset=train_ds,
@@ -280,7 +282,7 @@ def get_train_val_dl(splitted_dataframe, params, transformations):
         warnings.warn("No train dataset found. Please be aware. Returning none.")
         train_dl = None
 
-    if not len(val_ds) == 0:
+    if len(val_ds) != 0:
         val_dl = tio.SubjectsLoader(
             dataset=val_ds,
             batch_size=params.validation.batch_size,   # Batch size for validation
@@ -331,11 +333,15 @@ def get_test_dl(splitted_dataframe, params, transformations):
     )
 
     # Create DataLoader for the test dataset
-    test_dl = tio.SubjectsLoader(
-        dataset=test_ds,
-        batch_size=params.validation.batch_size,  # Batch size for testing
-        shuffle=False,                      # Do not shuffle test data
-        num_workers=1,      # Number of worker threads
-    )
+    if len(test_ds) != 0:
+        test_dl = tio.SubjectsLoader(
+            dataset=test_ds,
+            batch_size=params.validation.batch_size,  # Batch size for testing
+            shuffle=False,                      # Do not shuffle test data
+            num_workers=1,      # Number of worker threads
+        )
+    else:
+        warnings.warn("No validation dataset found. Please be aware. Returning none.")
+        test_dl = None
 
     return test_dl

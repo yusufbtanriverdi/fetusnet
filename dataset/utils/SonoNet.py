@@ -16,7 +16,7 @@ class _GridAttentionBlockND_TORR(nn.Module):
         # Default parameter set
         self.mode = mode
         self.dimension = dimension
-        self.sub_sample_factor = sub_sample_factor if isinstance(sub_sample_factor, tuple) else tuple([sub_sample_factor])*dimension
+        self.sub_sample_factor = sub_sample_factor if isinstance(sub_sample_factor, tuple) else (sub_sample_factor,)*dimension
         self.sub_sample_kernel_size = self.sub_sample_factor
 
         # Number of channels (pixel dimensions)
@@ -66,14 +66,11 @@ class _GridAttentionBlockND_TORR(nn.Module):
             self.phi = conv_nd(in_channels=self.gating_channels, out_channels=self.inter_channels,
                                kernel_size=self.sub_sample_kernel_size, stride=self.sub_sample_factor, padding=0, bias=False)
 
-
         if use_psi:
             self.psi = conv_nd(in_channels=self.inter_channels, out_channels=1, kernel_size=1, stride=1, padding=0, bias=True)
 
-
-        if nonlinearity1:
-            if nonlinearity1 == 'relu':
-                self.nl1 = lambda x: F.relu(x, inplace=True)
+        if nonlinearity1 == 'relu':
+            self.nl1 = lambda x: F.relu(x, inplace=True)
 
         if 'concatenation' in mode:
             self.operation_function = self._concatenation
@@ -209,20 +206,21 @@ class SonoNet(nn.Module):
       
       [tran rot]"""
       
-    net_dict = {
-        'SN16': [16, 32, 64, 128, 128],
-        'SN32': [32, 64, 128, 256, 256],
-        'SN64': [64, 128, 256, 512, 512]
-    }
-      
     def __init__(self, 
                  config, 
                  dropout_p = 0.25, 
                  nonlocal_mode='concatenation_mean_flow'
                  ):
-        
+
+      
+        net_dict = {
+            'SN16': [16, 32, 64, 128, 128],
+            'SN32': [32, 64, 128, 256, 256],
+            'SN64': [64, 128, 256, 512, 512]
+        }
+
         self.limit_tran = config.limit_translation
-        self.filters_n = self.net_dict[config.net]
+        self.filters_n = net_dict[config.net]
         self.output_dim_t = config.num_output_tr 
         self.output_dim_r = config.num_output_rr
         self.output_dim = config.num_output_tr + config.num_output_rr
@@ -331,8 +329,8 @@ class SonoNet(nn.Module):
         pooled = F.adaptive_avg_pool2d(conv5, (1, 1)).view(batch_size, -1)
         
         # Attention Mechanism
-        g_conv1, att1 = self.compatibility_score1(conv3, conv5)
-        g_conv2, att2 = self.compatibility_score2(conv4, conv5)
+        g_conv1, _att1 = self.compatibility_score1(conv3, conv5)
+        g_conv2, _att2 = self.compatibility_score2(conv4, conv5)
 
         # flatten to get single feature vector
         fsizes = self.attention_filter_sizes
@@ -362,8 +360,8 @@ class SonoNet(nn.Module):
         pooled = F.adaptive_avg_pool2d(conv5, (1, 1)).view(batch_size, -1)
         
         # Attention Mechanism
-        g_conv1, att1 = self.compatibility_score1(conv3, conv5)
-        g_conv2, att2 = self.compatibility_score2(conv4, conv5)
+        g_conv1, _att1 = self.compatibility_score1(conv3, conv5)
+        g_conv2, _att2 = self.compatibility_score2(conv4, conv5)
 
         # flatten to get single feature vector
         fsizes = self.attention_filter_sizes
@@ -393,8 +391,8 @@ class SonoNet(nn.Module):
         pooled = F.adaptive_avg_pool2d(conv5, (1, 1)).view(batch_size, -1)
         
         # Attention Mechanism
-        g_conv1, att1 = self.compatibility_score1(conv3, conv5)
-        g_conv2, att2 = self.compatibility_score2(conv4, conv5)
+        g_conv1, _att1 = self.compatibility_score1(conv3, conv5)
+        g_conv2, _att2 = self.compatibility_score2(conv4, conv5)
 
         # flatten to get single feature vector
         fsizes = self.attention_filter_sizes

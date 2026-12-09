@@ -6,13 +6,13 @@
 
 import numpy as np
 import torch
-from dataset.utils.affine import affine3Dmatrix, affine_transform, grid_transform_3d
 
-from dataset.utils.slicer import get_slices
+from dataset.utils.affine import affine3Dmatrix, affine_transform, grid_transform_3d
 from dataset.utils.pytorch3d import (
     euler_angles_to_matrix,
     quaternion_to_matrix,
 )
+from dataset.utils.slicer import get_slices
 
 # GLOBAL VARIABLES
 torch.cuda.empty_cache()

@@ -14,7 +14,7 @@ sns.set_theme(
     font_scale=2,
     palette='husl'
 )
-def plot_aela_figure(radii, edrs, titles, dict, save_dir='assets/ela2.svg', show=False, colors=[None, None]):
+def plot_aela_figure(radii, edrs, titles, dict, save_dir='assets/ela2.svg', show=False, colors=None):
     """
     Plot the average expected local accuracy (AELA) figure.
 
@@ -23,6 +23,8 @@ def plot_aela_figure(radii, edrs, titles, dict, save_dir='assets/ela2.svg', show
         edr (list or torch.Tensor): Average expected local accuracy values.
         save_dir (str): Path to save the figure.
     """
+    if colors is None:
+         colors = [None, None]
     upper_limit = [0.75 * r for r in radii]  # 3/4 upper limit
     markersize=5
     plt.figure(figsize=(10, 6))

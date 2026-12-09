@@ -12,20 +12,20 @@ import torchio as tio
 import wandb
 import yaml
 
+from config.parser import setup_config
+from config.wandb import initialize_wandb
+from dataset.MyDataset import get_test_dl, get_train_val_dl
 from dataset.preprocess import preprocess_loop
 from dataset.statistics.prepare import prepare
 from dataset.statistics.split import crossfold_split
-from dataset.MyDataset import get_test_dl, get_train_val_dl
-from scripts.script_generate_targets import generate
 from logger_setup import setup_logger
-from config.parser import setup_config
-from config.wandb import initialize_wandb
 from net.model.utility.checkpoints import load_checkpoint, save_checkpoint
 from net.model.utility.get_fresh_model import get_fresh_model
 from net.phases.infer import infer_one_ep
 from net.phases.train import train_one_ep
 from net.plot.volumes import plot_3d, start_game_3d
 from scripts.script_concept_fig import create_disc_figure
+from scripts.script_generate_targets import generate
 from scripts.script_mean_template import plot_mean_volume
 from scripts.script_spatial_prior import plot_spatial_prior
 from scripts.script_weeks_fig import create_weeks_plot

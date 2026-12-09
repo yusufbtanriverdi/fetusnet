@@ -128,7 +128,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
                 )
 
                 if check_visibility and lmk not in visibles:
-                    landmark_score = {k: np.nan for k in landmark_score.keys()}
+                    landmark_score = {k: np.nan for k in landmark_score}
 
                 landmark_scores.update({f"{k}_{lmk}": v for k, v in landmark_score.items()})
 

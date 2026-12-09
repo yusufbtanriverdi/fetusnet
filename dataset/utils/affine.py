@@ -2,6 +2,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+
 def affine_grid_generator_3D(theta, size):
     """
     Generates a 3D affine transformation grid for resampling an image.

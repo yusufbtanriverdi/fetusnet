@@ -22,8 +22,8 @@ def plot_heatmaps_slices_from_coord(heatmaps, coord_tensor, argmax_tensor, title
     heatmaps = [t.detach().cpu().numpy() for t in heatmaps]
     n = len(heatmaps)
     axes = [0, 1, 2]  # Columns = axes
-    coord_idx = tuple(int(round(c)) for c in coord_tensor)
-    argmax_idx = tuple(int(round(c)) for c in argmax_tensor)
+    coord_idx = tuple(round(c) for c in coord_tensor)
+    argmax_idx = tuple(round(c) for c in argmax_tensor)
 
     if titles is None:
         titles = [f"Heatmap {i+1}" for i in range(n)]

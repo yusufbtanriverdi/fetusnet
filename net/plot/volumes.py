@@ -93,13 +93,13 @@ def plot_3d(df, experiment_dir, params):
     global_clim = [0., 1.]    
 
     # Prediction subplot
-    sargs = dict(
-    title_font_size=20,
-    label_font_size=20,
-    shadow=False,
-    n_labels=9,
-    vertical=True, position_x=0.05, position_y=0.05,
-    )
+    sargs = {
+            "title_font_size": 20,
+            "label_font_size": 20,
+            "shadow": False,
+            "n_labels": 9,
+            "vertical": True, "position_x": 0.05, "position_y": 0.05,
+            }
     cloud_proj = project_landmarks_to_surface(point_cloud, mesh_gt)
     cloud_pred = project_landmarks_to_surface(pred_points, mesh_pred)
 

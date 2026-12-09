@@ -5,6 +5,7 @@ import nrrd
 import numpy as np
 from tqdm import tqdm
 
+
 def extract_image(filename, index_order='C'):
     """Extract the image into a 3D numpy array [x, y, z]. As it was saved in RAS
     Args:
@@ -36,18 +37,6 @@ def create_template(spacings):
         "space origin": np.array([0.0, 0.0, 0.0]),
         "encoding": "raw",
     }
-    # header = {
-    #     'type': 'float',
-    #     'dimension': 3,
-    #     'sizes': [128, 128, 128],
-    #     'kinds': ['space', 'space', 'space'],
-    #     'endian': 'little',
-    #     'encoding': 'raw',
-    #     'spacings': np.array([1, 1, 1,]),
-    #     'labels': np.array(["x", "y", "z"]),
-    # }
-    # with open("templates/2.pkl", "wb") as f:
-    #     pickle.dump(header, f)
 
     return header
 
@@ -61,7 +50,7 @@ def header_matching(new_data_dir, old_data_dir):
         data, header = extract_image(os.path.join(old_data_dir, name))
         try:
             p = header.get('spacings')[:3]
-        except Exception:
+        except KeyError as _:
             p = np.array([header['space directions'][0, 0],
                           header['space directions'][1, 1],
                           header['space directions'][2, 2]])
