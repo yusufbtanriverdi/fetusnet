@@ -1,6 +1,8 @@
 import gc
 import os
 import random
+import warnings
+from dataclasses import dataclass
 
 import matplotlib.pyplot as plt
 import nrrd
@@ -223,6 +225,53 @@ def plot_aela_figure(radii, edr, save_dir='average_expected_local_accuracy.png',
     plt.close()  # Free memory
 
 
+def convert_mm_to_voxel_radii(radii_mm, spacing):
+    """
+    Convert radii in mm to integer voxel radii of the distance map.
+
+    The division by 2 is kept from the original implementation, it is not explained anywhere
+    and should be confirmed.
+
+    Args:
+        radii_mm (torch.Tensor): Radii in mm, shape (R,).
+        spacing (float): Isotropic voxel size in mm.
+
+    Returns:
+        list: R integer radii in voxels.
+    """
+    return [int(r / spacing / 2) for r in radii_mm]
+
+
+def mask_outside_radius(heatmap, distance_map, radius):
+    """
+    Remove everything farther than a radius from the landmark, so the peak cannot leave the ball.
+
+    Voxels outside get -inf, not 0: logits can be negative, and a zero would then beat every
+    voxel inside the ball in the argmax. -inf also gets zero weight in the softmax of com and dsnt.
+
+    Args:
+        heatmap (torch.Tensor): Logits of shape (1, D, H, W).
+        distance_map (torch.Tensor): Distance in voxels to the landmark, shape (D, H, W).
+        radius (int): Radius in voxels.
+
+    Returns:
+        torch.Tensor: Logits of shape (1, D, H, W), -inf outside the ball.
+    """
+    return heatmap.masked_fill(distance_map > radius, -torch.inf)
+
+
+def compute_radius_error(heatmap, target_coord, distance_map, radius, spacing, detector, device):
+    """
+    Error in mm of the peak found inside a ball of the given radius around the target.
+
+    Returns:
+        float: Euclidean distance in mm between the restricted peak and the target.
+    """
+    roi = mask_outside_radius(heatmap, distance_map, radius)
+    peak_coord = get_peak_location(roi, method=detector, mean_multi_peak=False).to(device)[0]
+    return torch.norm((peak_coord - target_coord) * spacing).item()
+
+
 def compute_aela(
     output,
     target_coord,
@@ -235,61 +284,75 @@ def compute_aela(
     show=False
 ):
     """
-    Compute the average expected local accuracy (AELA) for a 3D output volume.
+    Compute the average expected local accuracy (AELA) curve of one landmark.
+
+    For each radius, the peak is searched only inside a ball around the ground truth, and the
+    error in mm of that restricted peak is recorded. Position 0 of the curve is the zero radius
+    (error 0), and position k + 1 holds the error for radii[k]. The last radius is not evaluated.
 
     Args:
-        output (torch.Tensor): Model predictions (C, D, H, W), assuming one landmark per image.
-        target_coord (tuple): Ground truth landmark coordinate (x, y, z).
-        spacing (float): Voxel spacing in mm.
-        radius_eval (float): Maximum radius for evaluation in mm.
-        radius_num (int): Number of radii to evaluate.
-        save_dir (str): Path to save the AELA curve figure.
-        detector (str): Method to extract peak location ('argmax' or other supported).
+        output (torch.Tensor): Logits of one landmark, shape (1, D, H, W).
+        target_coord (torch.Tensor): Ground truth voxel coordinate, shape (3,).
+        distance_map (torch.Tensor): Distance in voxels to the landmark, shape (D, H, W).
+        spacing (float): Isotropic voxel size in mm.
+        radii (torch.Tensor): Radii in mm, shape (R,).
+        device (str or torch.device): Device of the coordinates.
+        save_dir (str): Path to save the figure, used only if show is True.
+        detector (str): Peak detector: 'argmax', 'com' or 'dsnt'.
+        show (bool): Plot the curve.
 
     Returns:
-        torch.Tensor: Average expected local accuracy for each radius.
+        torch.Tensor: Error in mm for each radius, shape (R,).
     """
-    # Define radii
-    mm_radii = radii.clone()  # Store original radii in mm
-    vo_radii = [r / spacing for r in radii]  # Convert mm to voxel units
-    radii = [int(r / 2) for r in vo_radii]  # Round to integer voxel radius
+    voxel_radii = convert_mm_to_voxel_radii(radii, spacing)
+    distances = torch.zeros(len(voxel_radii), dtype=torch.float32)
 
-    # Initialize distances array
-    distances = torch.zeros(len(radii), dtype=torch.float32)
+    for ind, radius in enumerate(voxel_radii[:-1]):
+        # A ball of zero voxels contains no valid prediction, its error stays 0.
+        if radius == 0:
+            continue
+        distances[ind + 1] = compute_radius_error(
+            output, target_coord, distance_map, radius, spacing, detector, device
+        )
 
-    # Compute AELA for each radius
-    for ind, radius in enumerate(radii[:-1]):
-        if radius != 0:
-            # Mask region of interest
-            mask = (distance_map <= radius).float()
-            roi = mask * output
-            # Extract peak location in ROI
-            output_coord = get_peak_location(roi, method=detector, target_coord=target_coord, mean_multi_peak=False).to(device)
-            if roi[:, output_coord[0][0].int(), output_coord[0][1].int(), output_coord[0][2].int()] == 0:
-                # If the predicted coordinate is outside the mask (i.e., no valid prediction), set distance to radius
-                distances[ind+1] = radius * spacing  # Convert back to mm for distance
-                # print("No valid prediction within radius. Setting distance to radius: ", distances[ind])
-                continue
-            # Calculate Euclidean distance
-            distances[ind+1] = torch.norm((output_coord - target_coord).to(float))
-            # if lmk == 'enR':
-            #     print("Distance" , distances[ind], "Predicted: ", output_coord, "Target: ", target_coord, "Radius: ", radius, "Mask nonzero radius: ", mask.nonzero().shape)
-            if distances[ind+1] < distances[ind]:
-                print("Warning! Curren  distance is lower than previous one, which shouldnt be possible!")
-                print(f"Distance from radius {radius}: {distances[ind]} between predicted coord {output_coord} and target {target_coord}")            
-                print(f"Distance from radius {radii[ind-1]}: {distances[ind+1]} between predicted coord {output_coord} and target {target_coord}")            
-    if show: 
-        plot_aela_figure(mm_radii, distances.tolist(), save_dir=save_dir, show=True)
+    if show:
+        plot_aela_figure(radii, distances.tolist(), save_dir=save_dir, show=True)
 
     return distances
 
 # ---------------------------------------------------------------------------
 # Evaluation recorder (only used when eval=True)
 # ---------------------------------------------------------------------------
-class EvalRecorder:
-    """Collects AELA curves and writes every evaluation artifact of an epoch."""
+@dataclass
+class SampleRecord:
+    """Everything the recorder needs to know about one sample, with the batch axis removed."""
+    nsid: object            # Sample id.
+    spacings: torch.Tensor  # (3,) voxel size in mm per axis.
+    vis_t: torch.Tensor     # (L,) 1 if annotated else 0.
+    target_coords: torch.Tensor  # (L, 3) ground truth voxel coordinates.
+    pred_coords: torch.Tensor    # (L, 3) predicted voxel coordinates.
+    row: dict               # Scores of this sample, as stored in the epoch table.
 
-    def __init__(self, lmks, num_batches, experiment_dir, device, detector, check_vis, options):
+
+def get_isotropic_spacing(spacings):
+    """
+    Reduce per-axis spacings to the scalar that compute_aela needs.
+
+    Args:
+        spacings (torch.Tensor): Voxel size in mm per axis, shape (3,).
+
+    Returns:
+        float: Spacing of the first axis. Warns if the voxels are anisotropic.
+    """
+    if not torch.allclose(spacings, spacings[0].expand_as(spacings)):
+        warnings.warn(f"AELA assumes isotropic voxels, got spacings {spacings.tolist()}.")
+    return float(spacings[0])
+
+
+class EvalRecorder:
+    """Collects AELA curves and writes every evaluation artifact of an epoch. One sample at a time."""
+
+    def __init__(self, lmks, num_samples, experiment_dir, device, detector, check_vis, options):
         self.lmks = lmks
         self.device = device
         self.detector = detector
@@ -305,8 +368,8 @@ class EvalRecorder:
         os.makedirs(self.output_dir, exist_ok=True)
         self.radii = torch.linspace(1, self.radius_eval, self.radius_num)
 
-        # NaN (not zero) so skipped batches do not bias the nanmean of the curves.
-        self.curves = torch.full((len(lmks), num_batches, self.radius_num), torch.nan)
+        # NaN (not zero) so skipped samples do not bias the nanmean of the curves.
+        self.curves = torch.full((len(lmks), num_samples, self.radius_num), torch.nan)
 
         # Loss modules for the figures are built once, not per plotted landmark.
         if self.save_figures:
@@ -314,55 +377,66 @@ class EvalRecorder:
             self.sce = SoftmaxCELoss(**self.loss_params)
             self.emd = EucEMDLoss(**self.loss_params)
 
-    def update(self, batch_ind, nsid, spacing, spacings_tuple, vis_t, outputs, targets,
-               target_coords, pred_coords, row):
-        """Record and save everything needed for one sample."""
-        output_heatmap = outputs[0]
-        target_heatmap = targets[0, :, 0]
-        distance_map = targets[0, :, 1]
+    def update(self, sample_ind, sample, outputs, targets):
+        """
+        Record and save everything needed for one sample.
 
-        # Label rows with the predicted landmarks, in the same order as pred_coords.
-        template_table = get_table_template(lmk_list=self.lmks)
-        # Landmark coordinates as .fcsv for 3D Slicer.
-        save_landmarks(
-            pred_coords.cpu().numpy() * np.asarray(spacings_tuple, dtype=float),
-            template_table,
-            os.path.join(self.output_dir, f"{nsid}.csv"),
-            os.path.join(self.output_dir, f"{nsid}.fcsv"),
-        )
-        # AELA curves of this sample.
-        self.curves[:, batch_ind, :] = compute_sample_aela(
-            output_heatmap, target_coords, distance_map, self.lmks, vis_t,
-            self.check_vis, spacing, self.radii, self.detector, self.device,
-        )
+        Args:
+            sample_ind (int): Position of the sample in the loader, its row in the curves.
+            sample (SampleRecord): Per-sample values without the batch axis.
+            outputs (torch.Tensor): Logits of shape (1, L, D, H, W).
+            targets (torch.Tensor): Targets of shape (1, L, 2, D, H, W), heatmap and distance map.
+        """
+        self.save_landmark_files(sample)
+        self.record_aela(sample_ind, sample, outputs[0], targets[0, :, 1])
 
         # Probability maps are used for figures and saved heatmaps.
-        probs = torch.sigmoid(output_heatmap)
-        self.save_heatmaps(nsid, probs, target_heatmap, spacings_tuple)
-        self.plot_loss_maps(nsid, probs, outputs, targets, target_coords, pred_coords, vis_t, row)
+        probs = torch.sigmoid(outputs[0])
+        self.save_heatmaps(sample, probs, targets[0, :, 0])
+        self.plot_loss_maps(sample, probs, outputs, targets)
 
-    def save_heatmaps(self, nsid, probs, target_heatmap, spacings_tuple):
+    def save_landmark_files(self, sample):
+        """Write the predicted landmarks as table and as .fcsv for 3D Slicer."""
+        # Label rows with the predicted landmarks, in the same order as pred_coords.
+        template_table = get_table_template(lmk_list=self.lmks)
+        save_landmarks(
+            sample.pred_coords.cpu().numpy() * np.asarray(sample.spacings, dtype=float),
+            template_table,
+            os.path.join(self.output_dir, f"{sample.nsid}.csv"),
+            os.path.join(self.output_dir, f"{sample.nsid}.fcsv"),
+        )
+
+    def record_aela(self, sample_ind, sample, output_heatmap, distance_map):
+        """Compute the AELA curve of every landmark of the sample and store it."""
+        self.curves[:, sample_ind, :] = compute_sample_aela(
+            output_heatmap, sample.target_coords, distance_map, self.lmks, sample.vis_t,
+            self.check_vis, get_isotropic_spacing(sample.spacings), self.radii,
+            self.detector, self.device,
+        )
+
+    def save_heatmaps(self, sample, probs, target_heatmap):
         """Write predicted and target heatmaps as NRRD files."""
         if not (self.save_outputs or self.save_targets):
             return
-        template = create_template(spacings_tuple)
+        template = create_template(sample.spacings)
         for i, lmk in enumerate(self.lmks):
             if self.save_outputs:
-                nrrd.write(os.path.join(self.output_dir, f"{nsid}_{lmk}_output.nrrd"),
+                nrrd.write(os.path.join(self.output_dir, f"{sample.nsid}_{lmk}_output.nrrd"),
                            probs[i].cpu().numpy(), header=template)
             if self.save_targets:
-                nrrd.write(os.path.join(self.output_dir, f"{nsid}_{lmk}_target.nrrd"),
+                nrrd.write(os.path.join(self.output_dir, f"{sample.nsid}_{lmk}_target.nrrd"),
                            target_heatmap[i].cpu().numpy(), header=template)
 
-    def plot_loss_maps(self, nsid, probs, outputs, targets, target_coords, pred_coords, vis_t, row):
+    def plot_loss_maps(self, sample, probs, outputs, targets):
         """Plot prediction, target and loss component maps for randomly selected landmarks."""
+        if not self.save_figures:
+            return
         selected = [
             i for i in range(len(self.lmks))
-            if vis_t[i] > 0 and should_plot_landmark(nsid, self.save_figures)
+            if sample.vis_t[i] > 0 and should_plot_landmark(sample.nsid, self.save_figures)
         ]
         if not selected:
             return
-        print(nsid)
 
         # Loss component maps are computed once for all selected landmarks.
         target_heatmap = targets[0, :, 0]
@@ -382,10 +456,10 @@ class EvalRecorder:
                     sce_contribution[i],
                     distance_penalty[i],
                 ],
-                coord_tensor=target_coords[i].cpu().numpy(),
-                argmax_tensor=pred_coords[i].cpu().numpy(),
+                coord_tensor=sample.target_coords[i].cpu().numpy(),
+                argmax_tensor=sample.pred_coords[i].cpu().numpy(),
                 titles=[
-                    f"{lmk} Predicted (d_mean = {row[f'dmean_{lmk}']:.2f})",
+                    f"{lmk} Predicted (d_mean = {sample.row[f'dmean_{lmk}']:.2f})",
                     f"{lmk} Target",
                     f"{lmk} Distance Matrix",
                     f"{lmk} Squared Errors Map",
@@ -393,7 +467,7 @@ class EvalRecorder:
                     f"{lmk} Distance Penalty",
                 ],
                 save_figs=True,
-                save_path=os.path.join(self.output_dir, f"{nsid}_{lmk}_fig"),
+                save_path=os.path.join(self.output_dir, f"{sample.nsid}_{lmk}_fig"),
             )
 
     def finalize(self):
@@ -465,7 +539,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
     recorder = None
 
     if eval:
-        recorder = EvalRecorder(lmks, len(loader), experiment_dir, device, detector, check_vis, kwargs)
+        recorder = EvalRecorder(lmks, len(loader.dataset), experiment_dir, device, detector, check_vis, kwargs)
 
     with torch.inference_mode():
         for ind, batch in enumerate(t):
@@ -507,9 +581,9 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
             if recorder:
                 if batch_size != 1:
                     raise ValueError(f"eval=True requires batch size 1, got {batch_size}.")
-                spacing = spacings[0][0]  # Scalar, used by compute_aela, which assumes isotropy.
-                recorder.update(ind, nsids[0], spacing, spacings[0], vis_t[0], outputs, targets,
-                                target_coords[0], pred_coords[0], rows[0])
+                sample = SampleRecord(nsids[0], spacings[0], vis_t[0], target_coords[0],
+                                      pred_coords[0], rows[0])
+                recorder.update(ind, sample, outputs, targets)
 
             if ind % GC_EVERY == 0:
                 gc.collect()
