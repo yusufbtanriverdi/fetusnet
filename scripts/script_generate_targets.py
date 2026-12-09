@@ -41,7 +41,7 @@ def generate(sinfo, exp_dir, params):
                 raise ValueError(f"Landmark '{lmk}' not found in {landmark_path}")
             try:
                 p = header.get('spacings')[:3]
-            except KeyError as _:
+            except TypeError as _:
                 p = np.array([header['space directions'][0, 0], 
                             header['space directions'][1, 1], 
                             header['space directions'][2, 2]])

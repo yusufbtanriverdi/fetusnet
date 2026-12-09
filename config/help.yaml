@@ -5,7 +5,7 @@ test: "Evaluate a trained checkpoint (checkpoint) on the test patients or test s
 prepare: "Scan the raw datasets and build the master info dataframes (pinfo, sinfo)."
 preprocess: "Filter, resample, and align raw volumes and landmarks into the DATA directory."
 presplit: "Create cross-validation fold dataframes and store the set column (0 train, 1 val, 2 test)."
-generate: "Generate Gaussian heatmap targets (.nrrd) for the test patients."
+script_generate: "Generate Gaussian heatmap targets (.nrrd) for the test patients."
 script_concept: "Create the conceptual figure of the EMD-regularized discretization."
 script_weeks: "Create the gestational age histogram figure."
 script_spatial_prior: "Compute the spatial prior of landmark coordinates (CSV, PNG, 3D HTML)."

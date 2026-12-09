@@ -163,7 +163,7 @@ class MyDataset(Dataset):
         coord_tensor = torch.zeros((len(self.lmks), 3), dtype=torch.float32)  # Initialize coordinates tensor
         try:
             spacings = header.get('spacings')[:3]
-        except KeyError as _:
+        except TypeError as _:
             spacings = np.array([header['space directions'][0, 0], 
                           header['space directions'][1, 1], 
                           header['space directions'][2, 2]])

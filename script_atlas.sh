@@ -1,5 +1,5 @@
 python fetusnet.py \
-  --mode=script_mean_template \
+  --mode=script_generate \
   --ds.sys="/media/yusuf/HDD 4TB/" \
   --ds.root="DATA/" \
   --ds.dataframe="sinMaternitat__fold0" \

@@ -145,7 +145,7 @@ logger.info(f"Experiment directory created at: {experiment_dir}")
 logger.info(f"Experiment started and parameters are saved. This is the experiment dir: {experiment_dir} ")
 logger.info(f"System path set to: {params.ds.sys}")
 logger.info(f"Device set to: {params.device}")
-logger.info("Searching for master dataframe in system+dataset_root... \n If you did not prepare such dataframe or you think it misses some samples, please re-run this script in prepare mode and specify datasets")
+logger.info("Searching for  dataframe in system+dataset_root... \n If you did not prepare such dataframe or you think it misses some samples, please re-run this script in prepare mode and specify datasets")
 
 if 'script' in params.mode:
     import seaborn as sns
@@ -174,16 +174,16 @@ if params.mode == 'prepare':
 # Load or create sinfo dataframe
 main_dataframe_path = os.path.join(params.ds.sys, params.ds.root, params.ds.dataframe + '.csv')
 if os.path.exists(main_dataframe_path):
-    main_dataframe = pd.read_csv(main_dataframe_path)
+    scans_df = pd.read_csv(main_dataframe_path)
 else:
-    logger.error(f"Master dataframe not found @ {main_dataframe_path}.")
-    raise FileNotFoundError("Master dataframe not found.")
+    logger.error(f"Main dataframe not found @ {main_dataframe_path}.")
+    raise FileNotFoundError("Main dataframe not found.")
 
 if params.mode == 'presplit':
-    splitdataframe_path = crossfold_split(main_dataframe, params)
+    splitdataframe_path = crossfold_split(scans_df, params)
 
 if params.mode == 'preprocess':
-    ct = preprocess_loop(main_dataframe, 
+    ct = preprocess_loop(scans_df, 
                                        params.prepro.index_order, 
                                        params.ds.sys + params.prepro.save_dir, 
                                        params.prepro.filter_size,
@@ -201,7 +201,7 @@ if params.mode == 'preprocess':
     log_path = os.path.join(params.ds.sys + params.prepro.save_dir, "preprocessing_summary.log")
     summary = "\n".join([
         f"ct: {ct}",
-        f"ct_not_found: {len(main_dataframe)-ct}",
+        f"ct_not_found: {len(scans_df)-ct}",
         "params:",
         pformat(params.prepro),
         "",
@@ -209,14 +209,14 @@ if params.mode == 'preprocess':
     with open(log_path, 'w') as f:
         f.write(summary)
     
-logger.info(f"Master dataframe path: {main_dataframe_path}")
-logger.info(f"Total number of input in master dataframe: {len(main_dataframe)}")
-logger.info(f"Training - validation - test subset sizes: {len(main_dataframe[main_dataframe['set'] == 0]), len(main_dataframe[main_dataframe['set'] == 1]), len(main_dataframe[main_dataframe['set'] == 2])}")
+logger.info(f"Main dataframe path: {main_dataframe_path}")
+logger.info(f"Total number of input in  dataframe: {len(scans_df)}")
+logger.info(f"Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
 
 if params.mode == 'script_weeks':
     logger.info("Running script_weeks_fig.py")
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    create_weeks_plot(params.script.save_dir, main_dataframe)
+    create_weeks_plot(params.script.save_dir, scans_df)
     sys.exit()  # Exit after running the script to prevent further execution
 
 # Define transformations for 3D images
@@ -229,26 +229,26 @@ logger.info("Transformations are created.")
 
 if params.mode == 'test_loaders':
     logger.info("I have been asked to test loaders... Here it goes.")
-    train_dl, val_dl = get_train_val_dl(main_dataframe, params, transformations=transformations)
+    train_dl, val_dl = get_train_val_dl(scans_df, params, transformations=transformations)
     test_loaders(train_dl)
     test_loaders(val_dl)
 
-logger.info(f"I am cleaning the dataframe from non-existing files and nonfrontal cases... {len(main_dataframe)}")
-main_dataframe = update_dataframe(main_dataframe, params)
-logger.info(f"After cleaning, total number of input in master dataframe: {len(main_dataframe)}")
-logger.info(f"!__[U]__! Training - validation - test subset sizes: {len(main_dataframe[main_dataframe['set'] == 0]), len(main_dataframe[main_dataframe['set'] == 1]), len(main_dataframe[main_dataframe['set'] == 2])}")
+logger.info(f"I am cleaning the dataframe from non-existing files and nonfrontal cases... {len(scans_df)}")
+scans_df = update_dataframe(scans_df, params)
+logger.info(f"After cleaning, total number of input in dataframe: {len(scans_df)}")
+logger.info(f"!__[U]__! Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
 
-if params.mode in ['generate', 'interactive_plot', 'interactive_game']:
+if params.mode in ['script_generate', 'interactive_plot', 'interactive_game']:
     logger.info("Running one of the interactive modes...")
-    main_dataframe = main_dataframe.loc[main_dataframe['npid'].isin(params.test_patients)]
-    if len(main_dataframe) == 0:
+    scans_df = scans_df.loc[scans_df['npid'].isin(params.test_patients)]
+    if len(scans_df) == 0:
         raise KeyError("No test patient is given. Aborting mission...")
     if params.mode == 'interactive_plot':
-        plot_3d(main_dataframe, experiment_dir, params)
-    elif params.mode == 'generate':
-        generate(main_dataframe, experiment_dir, params)
+        plot_3d(scans_df, experiment_dir, params)
+    elif params.mode == 'script_generate':
+        generate(scans_df, experiment_dir, params)
     elif params.mode == 'interactive_game':
-        start_game_3d(main_dataframe, experiment_dir, params)
+        start_game_3d(scans_df, experiment_dir, params)
 
 global_wandb_steps = {'train_loss': 0, 
                       'val_loss': 0, 
@@ -270,7 +270,7 @@ if params.mode == 'train':
         logger.info(f"Resuming training from epoch {epoch} with best validation loss {best_val_loss}.")
         logger.info(f"Resuming training from checkpoint loaded at {stamp}.")
     
-    train_losses, val_losses = pipe(main_dataframe, experiment_dir, params, transformations, global_wandb_steps)
+    train_losses, val_losses = pipe(scans_df, experiment_dir, params, transformations, global_wandb_steps)
     # Combine losses into a DataFrame
     loss_df = pd.DataFrame({
         'epoch': epoch + np.arange(len(train_losses)),
@@ -287,8 +287,8 @@ if params.mode == 'train':
     model, optimizer, epoch, best_val_loss = load_checkpoint(model, optimizer, model_dir) 
     logger.info(f"\n--- Testing {params.validation.use_model} model from {model_dir} --- \n")
         
-    test_dl = get_test_dl(main_dataframe, params, transformations=transformations)
-    if len(test_dl) == 0: _, test_dl = get_train_val_dl(main_dataframe, params, transformations=transformations)
+    test_dl = get_test_dl(scans_df, params, transformations=transformations)
+    if len(test_dl) == 0: _, test_dl = get_train_val_dl(scans_df, params, transformations=transformations)
     eval_dict = namespace_to_dict(params.validation)
     loss_dict = namespace_to_dict(params.loss)
     eval_dict['loss_params'] = loss_dict
@@ -328,10 +328,10 @@ if params.mode == 'script_spatial_prior':
     logger.info("Running script_spatial_prior.py")
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if params.script.spatial_prior.validation:
-        shape_dl = get_test_dl(main_dataframe, params, transformations=transformations)
-        if len(shape_dl) == 0: _, shape_dl = get_train_val_dl(main_dataframe, params, transformations=transformations)
+        shape_dl = get_test_dl(scans_df, params, transformations=transformations)
+        if len(shape_dl) == 0: _, shape_dl = get_train_val_dl(scans_df, params, transformations=transformations)
     else:
-        shape_dl, _ = get_train_val_dl(main_dataframe, params, transformations=transformations)
+        shape_dl, _ = get_train_val_dl(scans_df, params, transformations=transformations)
     plot_spatial_prior(shape_dl, 
                     device=params.device, 
                     lmks=params.target.lmks, 
@@ -350,10 +350,10 @@ if params.mode == 'script_mean_template':
     logger.info("Running script_mean_template.py")
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if params.script.mean_template.validation:
-        shape_dl = get_test_dl(main_dataframe, params, transformations=transformations)
-        if len(shape_dl) == 0: _, shape_dl = get_train_val_dl(main_dataframe, params, transformations=transformations)
+        shape_dl = get_test_dl(scans_df, params, transformations=transformations)
+        if len(shape_dl) == 0: _, shape_dl = get_train_val_dl(scans_df, params, transformations=transformations)
     else:
-        shape_dl, _ = get_train_val_dl(main_dataframe, params, transformations=transformations)
+        shape_dl, _ = get_train_val_dl(scans_df, params, transformations=transformations)
     plot_mean_volume(shape_dl, 
                     device=params.device, 
                     output_dir=params.script.save_dir,
@@ -379,19 +379,19 @@ if params.mode == 'test':
     
     # test_patients = getattr(params, 'test_patients', [''])
     logger.info(f"The selected patient(s) are {params.test_patients} .")
-    main_dataframe.loc[main_dataframe['npid'].isin(params.test_patients), "set"] = 2
+    scans_df.loc[scans_df['npid'].isin(params.test_patients), "set"] = 2
     # Filter test patients of 3dfetus first
     if params.validation.filter_3dFetusTest: 
-        main_dataframe = main_dataframe[main_dataframe["TEST_LIST_GA"] == 1]
-        logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(main_dataframe)} \n Check the the number of remaining test samples in the next lines.")
+        scans_df = scans_df[scans_df["TEST_LIST_GA"] == 1]
+        logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(scans_df)} \n Check the the number of remaining test samples in the next lines.")
     # Filter test patients first
-    test_dl = get_test_dl(main_dataframe.loc[main_dataframe['npid'].isin(params.test_patients)], params, transformations=transformations)
+    test_dl = get_test_dl(scans_df.loc[scans_df['npid'].isin(params.test_patients)], params, transformations=transformations)
     logger.info(f"!__[U]__! Test subset size: {len(test_dl)}")
     if len(test_dl) == 0: 
-        test_dl = get_test_dl(main_dataframe, params, transformations)
+        test_dl = get_test_dl(scans_df, params, transformations)
         logger.info(f"!__[U]__! Couldn't find test patients, switch to entire test subset. Subset size: {len(test_dl)}")
         if len(test_dl) == 0:         
-                _, test_dl = get_train_val_dl(main_dataframe, params, transformations=transformations)
+                _, test_dl = get_train_val_dl(scans_df, params, transformations=transformations)
                 logger.info(f"!__[U]__! Switched to val subset. Subset size: {len(test_dl)}")
 
     eval_dict = namespace_to_dict(params.validation)

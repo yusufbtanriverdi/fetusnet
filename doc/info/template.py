@@ -50,7 +50,7 @@ def header_matching(new_data_dir, old_data_dir):
         data, header = extract_image(os.path.join(old_data_dir, name))
         try:
             p = header.get('spacings')[:3]
-        except KeyError as _:
+        except TypeError as _:
             p = np.array([header['space directions'][0, 0],
                           header['space directions'][1, 1],
                           header['space directions'][2, 2]])

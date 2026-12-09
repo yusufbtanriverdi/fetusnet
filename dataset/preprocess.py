@@ -47,7 +47,7 @@ def get_spacing(header):
     try:
         spacing = header.get("spacings")[:3]
 
-    except KeyError as _:
+    except TypeError as _:
         spacing = np.array([
             header["space directions"][0, 0],
             header["space directions"][1, 1],

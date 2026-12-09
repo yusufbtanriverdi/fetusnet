@@ -5,7 +5,7 @@ test: 2
 prepare: 3
 preprocess: 4
 presplit: 5
-generate: 6
+script_generate: 6
 script_concept: 10
 script_weeks: 11
 script_spatial_prior: 12
