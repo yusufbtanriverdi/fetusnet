@@ -68,7 +68,7 @@ training:
   num_fts: "Number of base feature channels of the backbone."
 
 validation:
-  batch_size: "Validation and test batch size."
+  batch_size: "Validation batch size during training. Test and evaluation always use batch size 1."
   check_vis: "Skip landmarks that are not annotated in a scan when scoring."
   filter_3dFetusTest: "Restrict evaluation to the 3D fetus test subset."
   use_model: "Checkpoint used for evaluation: best or last."
