@@ -2,13 +2,13 @@ import gc
 import os
 import random
 
+import matplotlib.pyplot as plt
 import nrrd
 import numpy as np
 import pandas as pd
 import torch
 import wandb
 from tqdm import tqdm
-import matplotlib.pyplot as plt
 
 from dataset.utils.toolbox import get_table_template, save_landmarks
 from doc.info.template import create_template
@@ -432,7 +432,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
 
     Args:
         model (torch.nn.Module): The model to validate.
-        loader (DataLoader): DataLoader with batch size 1.
+        loader (DataLoader): DataLoader. Any batch size works, except eval=True which needs 1.
         criteria (list): Loss modules.
         multi_loss (callable or None): Multi-noise loss that merges the losses.
         device (str or torch.device): Device to run the model on.
@@ -460,7 +460,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
     # Create a progress bar for the DataLoader
     t = tqdm(loader, desc="Validating...", total=len(loader)) if progress_bar else loader
 
-    n_processed = 0
+    n_samples = 0
     ep_scores = []
     recorder = None
 
@@ -469,46 +469,47 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
 
     with torch.inference_mode():
         for ind, batch in enumerate(t):
-            # Only batch size 1 is supported (spacing, names and visibility are per sample).
-            batch_size = len(batch['image']['data'])
-            # if batch_size != 1:
-            #     print(f"Skipping batch {ind} due to unexpected batch size: {batch_size}")
-            #     continue
+            # Everything below works on whole batches of size B.
             images = batch['image']['data'].to(device)
             targets = batch['target'].to(device)
-            spacings = batch['spacings'][0]  # (3,) voxel size in mm per axis.
-            spacing = spacings[0]  # Scalar, still used by compute_aela, which assumes isotropy.
-            nsid = batch['name'][0]
-            vis_t = batch['vis_t'][0]  # (L,) 1 if annotated else 0
+            batch_size = len(images)
+            spacings = batch['spacings']  # (B, 3) voxel size in mm per axis.
+            nsids = batch['name']         # B sample ids.
+            vis_t = batch['vis_t']        # (B, L) 1 if annotated else 0.
 
-            # Forward pass and loss.
+            # Forward pass and loss. The loss is a batch mean, so weight it by the batch size.
             outputs = model(images)
             loss = compute_batch_loss(outputs, targets, criteria, multi_loss)
             loss_value = loss.item()
-            running_loss += loss_value
-            n_processed += 1
-            avg_loss = running_loss / n_processed
+            running_loss += loss_value * batch_size
+            n_samples += batch_size
+            avg_loss = running_loss / n_samples
 
-            # Landmark localization error in mm.
-            pred_coords = get_peak_location(outputs, detector).to(device)
-            target_coords = batch['coords'].to(device)
-            # One dict per sample in the batch; the loop is still limited to batch size 1.
+            # Landmark localization error in mm: one dict of scores per sample.
+            pred_coords = get_peak_location(outputs, detector).to(device)  # (B, L, 3)
+            target_coords = batch['coords'].to(device)                     # (B, L, 3)
             landmark_scores = compute_landmark_errors(
                 pred_coords, target_coords, spacings, lmks, vis_t, check_visibility
-            )[0]
-            dmean = np.nanmean(list(landmark_scores.values()))
-            row = {'nsid': nsid, 'loss': loss_value, 'dmean': dmean, **landmark_scores}
-            ep_scores.append(row)
+            )
+            dmeans = [np.nanmean(list(scores.values())) for scores in landmark_scores]
+            rows = [
+                {'nsid': nsid, 'loss': loss_value, 'dmean': dmean, **scores}
+                for nsid, dmean, scores in zip(nsids, dmeans, landmark_scores)
+            ]
+            ep_scores.extend(rows)
 
             if progress_bar:
                 t.set_description(f"Running Average Loss: {avg_loss:.4f}")
             if use_wandb:
-                wandb_steps = log_step_to_wandb(loss_value, avg_loss, dmean, wandb_steps)
+                wandb_steps = log_step_to_wandb(loss_value, avg_loss, float(np.nanmean(dmeans)), wandb_steps)
 
-            # Optional evaluation artifacts.
+            # Optional evaluation artifacts, still computed one sample at a time.
             if recorder:
-                recorder.update(ind, nsid, spacing, batch['spacings'][0], vis_t, outputs, targets,
-                                target_coords[0], pred_coords[0], row)
+                if batch_size != 1:
+                    raise ValueError(f"eval=True requires batch size 1, got {batch_size}.")
+                spacing = spacings[0][0]  # Scalar, used by compute_aela, which assumes isotropy.
+                recorder.update(ind, nsids[0], spacing, spacings[0], vis_t[0], outputs, targets,
+                                target_coords[0], pred_coords[0], rows[0])
 
             if ind % GC_EVERY == 0:
                 gc.collect()
@@ -516,5 +517,5 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
     if recorder:
         recorder.finalize()
 
-    avg_loss = running_loss / max(n_processed, 1)
+    avg_loss = running_loss / max(n_samples, 1)
     return avg_loss, wandb_steps, pd.DataFrame.from_records(ep_scores)
