@@ -51,31 +51,30 @@ def sample_euler_angles_fix_range(num, max_angle1=torch.pi, max_angle2=torch.pi/
     
     return angles
 
-def standardize_with_model(params, model, device, V, L_in_pix, ct):
+def standardize_with_model(model, device, V, L_in_pix, ct, desired_size, seed_val=42, int_rad=False, test_it=3):
     V = V.unsqueeze(0)
-    params = params.prepro.gtpp
     # INITIALIZE MODEL CONFIG SET
-    if params.model.seed_val is not None:
+    if seed_val is not None:
         gen = torch.torch.Generator()
-        gen.manual_seed(params.model.seed_val + ct)
+        gen.manual_seed(seed_val + ct)
     else:
         gen = None
-    if params.model.int_rad:
+    if int_rad:
         # Random translation
-        factor_a = np.array(params.model.desired_size).astype(np.float32)/4 
+        factor_a = np.array(desired_size).astype(np.float32)/4 
         tran = ((torch.rand(1, 3, generator=gen) * (factor_a * trans_frac) + factor_a * (1 - trans_frac) / 2.0) - ((factor_a - 1) / 2.0))/factor_a
         # Random uniform sampling of Euler angles with restricted range.
         euler_angles = sample_euler_angles_fix_range(1, 
                                                             max_euler[0], 
                                                             max_euler[1], 
                                                             max_euler[2], 
-                                                            params.model.seed_val + ct)
+                                                            seed_val + ct)
     else:
         euler_angles = torch.zeros(1, 3)
         tran = torch.zeros(1, 3)
         
     rot =  euler_angles_to_matrix(euler_angles, "XYZ")
-    slices_in, _ = get_slices(params, 
+    slices_in, _ = get_slices(desired_size, 
                                     V, 
                                     rot, 
                                     tran, 
@@ -84,7 +83,7 @@ def standardize_with_model(params, model, device, V, L_in_pix, ct):
     R = rot.to(device)
     T = tran.to(device)
     with torch.no_grad():
-        for it in range(params.model.test_it):
+        for it in range(test_it):
             ytr_es, yrr_es, _, _ = model(slices_in.to(device))
             # Estimate output slices / update slices that will be the next input.
             rot = quaternion_to_matrix(yrr_es)  
@@ -92,8 +91,8 @@ def standardize_with_model(params, model, device, V, L_in_pix, ct):
             t_current = torch.bmm(R, ytr_es.unsqueeze(2))
             T = T + t_current[:,:,0]
             R = torch.bmm(R, rot)
-            slices_in, _ = get_slices(params, V, R, T, factor=1)
-    _, Vhat = get_slices(params, V, R, T)
+            slices_in, _ = get_slices(desired_size, V, R, T, factor=1)
+    _, Vhat = get_slices(desired_size, V, R, T)
     ct += 1
     # ------------------ For landmarks -------------------------
     R_l = np.linalg.inv(R[0].cpu().numpy())
@@ -106,12 +105,11 @@ def standardize_with_model(params, model, device, V, L_in_pix, ct):
     # ------------------ For landmarks -------------------------
     return Vhat.squeeze(0), Lhat_in_pix, ct
 
-def standardize_with_gt(plane_metadata, name, V, p, L_in_pix, ct, logger):
+def standardize_with_gt(plane_metadata, name, V, p, L_in_pix, ct):
     img_size = np.array(V.shape).astype(np.float32)
     # Retrieve ground truth plane data from dictionary for current image
     plane = plane_metadata.get(name)
     if plane is None:
-        logger.warning(f"Ground truth for {name} not found!")
         return None, None, ct
     # Assumption: Centers are in RAS coordinate system
     center_gt_in_pix = np.array([-1 * plane["center"][0], -1 * plane["center"][1], plane["center"][2]]) / p

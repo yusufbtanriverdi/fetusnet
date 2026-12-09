@@ -13,8 +13,8 @@ def affine_grid_transform(moving_image, theta):
     predicted_image = F.grid_sample(moving_image, affine_grid)
     return predicted_image
 
-def get_slices(config, image, rot, trans, factor=1):
-    desi_s = np.array(config.model.desired_size)/factor
+def get_slices(desired_size, image, rot, trans, factor=1):
+    desi_s = np.array(desired_size)/factor
     batch_size = rot.shape[0]
     
     mat_rot = torch.zeros(batch_size, 3, 4)

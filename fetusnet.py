@@ -12,7 +12,7 @@ import torchio as tio
 import wandb
 import yaml
 
-from dataset.preprocess import preprocess
+from dataset.preprocess import preprocess_loop
 from dataset.statistics.prepare import prepare
 from dataset.statistics.split import crossfold_split
 from dataset.MyDataset import get_test_dl, get_train_val_dl
@@ -183,16 +183,22 @@ if params.mode == 'presplit':
     splitdataframe_path = crossfold_split(main_dataframe, params)
 
 if params.mode == 'preprocess':
-    ct, ct_not_found, sample_list, params = preprocess(main_dataframe, params, logger)
+    ct = preprocess_loop(main_dataframe, 
+                                       params.prepro.index_order, 
+                                       params.ds.sys + params.prepro.save_dir, 
+                                       params.prepro.downsampling,
+                                       params.prepro.desired_size,
+                                       params.prepro.seed_val, 
+                                       params.prepro.test_it,
+                                       params.prepro.int_rad, 
+                                       params.prepro.checkpoint_path, 
+                                       params.device,
+                                    )
     # Save the preprocessing summary alongside the generated outputs.
-    log_path = os.path.join(params.ds.sys, params.prepro.save_dir, "preprocessing_summary.log")
+    log_path = os.path.join(params.ds.sys + params.prepro.save_dir, "preprocessing_summary.log")
     summary = "\n".join([
         f"ct: {ct}",
-        f"ct_not_found: {ct_not_found}",
-        "",
-        "sample_list:",
-        pformat(sample_list),
-        "",
+        f"ct_not_found: {len(main_dataframe)-ct}",
         "params:",
         pformat(params.prepro),
         "",

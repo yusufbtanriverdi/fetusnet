@@ -6,8 +6,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from dataset.preprocess import extract_image
-from dataset.MyDataset import create_gaussian_heatmap
+from dataset.MyDataset import create_gaussian_heatmap, extract_image
 from doc.info.template import create_template
 
 

@@ -4,8 +4,21 @@ import os
 import pandas as pd
 from tqdm import tqdm
 
-from dataset.preprocess import extract_image, get_file_list
+from dataset.MyDataset import extract_image
 
+def get_file_list(txt_file):
+    """Get a list of filenames.
+
+    Args:
+      txt_file: Name of a txt file containing a list of filenames for the images.
+
+    Returns:
+      filenames: A list of filenames for the images.
+
+    """
+    with open(txt_file) as f:
+        filenames = f.read().splitlines()
+    return filenames
 
 def extract_list_lmks_fromfcsv(file_path: str):
     """

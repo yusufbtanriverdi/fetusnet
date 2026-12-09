@@ -1,12 +1,27 @@
 import os
 import warnings
 import numpy as np
+import nrrd
 import pandas as pd
 import torch
 import torchio as tio
 from torch.utils.data import Dataset
 
-from dataset.preprocess import extract_image
+def extract_image(filename, index_order='F'):
+    """Extract the image into a 3D numpy array [x, y, z] or [z, y, x]. 
+    Args:
+      filename: Path and name of nifti file.
+
+    Returns:
+      data: A 3D numpy array [x, y, z]
+      header: An OrderedDict
+    """
+
+    data, header = nrrd.read(filename, index_order=index_order)
+    if len(data.shape) == 4:
+        data=data[:, :, :, 0]
+
+    return data, header
 
 def create_gaussian_heatmap(coord, template, alpha = 3, eps=1e-6, clip=False, mask=False):
 

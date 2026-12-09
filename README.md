@@ -199,7 +199,6 @@ python fetusnet.py \
   --preprocessing.bspline=True \
   --preprocessing.swap=True \
   --preprocessing.affine=True \
-  --preprocessing.gtpp=False \
   --preprocessing.params.filter.filter_size=3 \
   --preprocessing.params.bspline.spacing="[1.0, 1.0, 1.0]" \
   --preprocessing.params.bspline.size="[128, 128, 128]"

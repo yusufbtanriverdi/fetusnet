@@ -3,13 +3,5 @@ python fetusnet.py \
     --ds.sys="/media/yusuf/HDD 4TB/" \
     --ds.dataframe="sinMaternitat__fold0" \
     --prepro.save_dir="DATA_path1_C" \
-    --prepro.path0=False \
-    --prepro.path1=True \
-    --prepro.path2=False \
-    --prepro.path3=False \
-    --prepro.path4=False \
-    --prepro.path5=False\
-    --prepro.filter.filter_size=3 \
-    --prepro.bspline.spacing="[1, 1, 1]" \
-    --prepro.bspline.size="[128, 128, 128]" \
-    --write_index_order: "C"
+    --prepro.index_order="F" \
+    --prepro.desired_size=[128,128,128] \

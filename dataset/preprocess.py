@@ -8,42 +8,33 @@ import SimpleITK as sitk
 import torch
 from scipy import ndimage
 from tqdm import tqdm
+import datetime
 
 from dataset.utils.SonoNet import SonoNet
 from dataset.standardization import standardize_with_gt, standardize_with_model
 from doc.info.template import create_template
 from dataset.prepro.config import Config
 
-def get_file_list(txt_file):
-    """Get a list of filenames.
+def get_table_template():
+    # Ordered landmark names, used for the label column
+    LMK_LIST = ["exR", "enR", "n", "enL", "exL", "acR", "aR", "prn", "aL", "acL", "sn",
+                "chR", "cphR", "ls", "cphL", "chL", "li", "sl", "pg"]
 
-    Args:
-      txt_file: Name of a txt file containing a list of filenames for the images.
-
-    Returns:
-      filenames: A list of filenames for the images.
-
-    """
-    with open(txt_file) as f:
-        filenames = f.read().splitlines()
-    return filenames
-
-# ADDED with NEW DEFAULT MISMATCHES: Index Order explicit set
-def extract_image(filename, index_order='C'):
-    """Extract the image into a 3D numpy array [x, y, z]. As it was saved in RAS
-    Args:
-      filename: Path and name of nifti file.
-
-    Returns:
-      data: A 3D numpy array [x, y, z]
-      header: An OrderedDict
-    """
-
-    data, header = nrrd.read(filename, index_order=index_order)
-    if len(data.shape) == 4:
-        data=data[:, :, :, 0]
-
-    return data, header
+    # Column layout follows the 3D Slicer markups fiducial format
+    COLUMNS = ["id","x", "y", "z", "ow", "ox", "oy", "oz", "vis", "sel", "lock",
+            "label", "desc", "associatedNodeID"]
+    # Numeric zeros for every column, indexed 0..n-1
+    n_lmk = len(LMK_LIST)
+    template_table = pd.DataFrame(
+        data=np.zeros((n_lmk, len(COLUMNS))),
+        columns=COLUMNS,
+    )
+    # Text columns: ordered labels, empty desc
+    template_table["label"] = LMK_LIST
+    template_table["desc"] = ""
+    template_table["id"] = np.arange(n_lmk)
+    template_table["vis"] = np.ones((n_lmk,), dtype=int)
+    return template_table
     
 def get_spacing(header):
     """
@@ -64,15 +55,6 @@ def get_spacing(header):
 
     return spacing
 
-def filter_3d_image(volume, filter_size=3, mode='reflect'):
-    """
-    Filter image with convolution filter kernel size of 3.
-    """
-    low_pass_filter = np.ones((filter_size,) * 3) / (filter_size ** 3)
-
-    # Apply filtering for smoothing
-    return ndimage.convolve(volume, low_pass_filter, mode=mode)
-
 def get_matrix_of_lmks(landmarks_df):
     """
     Convert the DataFrame of landmarks into a matrix in LPS (Left-Posterior-Superior) format.
@@ -85,19 +67,14 @@ def get_matrix_of_lmks(landmarks_df):
     
     return np.column_stack(coords).astype(np.float32)
 
-def swap_xz_coordinates(lmks):
+def filter_3d_image(volume, filter_size=3, mode='reflect'):
     """
-    Swaps the x and z coordinates of each landmark point in the given array.
+    Filter image with convolution filter kernel size of 3.
+    """
+    low_pass_filter = np.ones((filter_size,) * 3) / (filter_size ** 3)
 
-    Args:
-        lmks (numpy.ndarray or torch.Tensor): A 2D array of landmarks with shape (N, 3), 
-                                              where N is the number of landmarks, and the 
-                                              coordinates are [x, y, z].
-    Returns:
-        numpy.ndarray or torch.Tensor: The array with x and z coordinates swapped.
-    """
-    lmks[:, [0, 2]] = lmks[:, [2, 0]]
-    return lmks
+    # Apply filtering for smoothing
+    return ndimage.convolve(volume, low_pass_filter, mode=mode)
 
 def save_transformed_landmarks(Lhat, lmk, output_csv_path, output_fscv_path):
     """
@@ -133,68 +110,10 @@ def save_transformed_landmarks(Lhat, lmk, output_csv_path, output_fscv_path):
         # Write each row as a comma-separated string
         f.writelines(','.join(map(str, row.values)) + '\n' for index, row in Lhat_df.iterrows())
 
-def prepare_dataset_metadata(dataframe):
-    """
-    Extract filenames and scan directories, load ground-truth plane
-    metadata, and initialize the landmark-file availability flag.
-
-    The trimmed directory list is retained from the original code,
-    although it is not subsequently used there.
-    """
-    filenames = list(dataframe["fcaso"].values)
-    filedirs = list(dataframe["fscan"].values)
-
-    plane_metadata = json.loads(
-        get_file_list("doc/info//gt.txt")[0]
-    )
-
-    trimmed_filedirs = []
-
-    for filedir in filedirs:
-        parts = filedir.strip("/").split("/")
-        trimmed_filedirs.append("/".join(parts[3:]))
-
-    dataframe.loc[:, "csvfound"] = True
-
-    return filenames, filedirs, trimmed_filedirs, plane_metadata
-
-def create_output_directories(params):
-    """
-    Build and create the original output directory structure.
-
-    Directory creation retains the original existence checks and os.mkdir
-    calls rather than introducing recursive directory creation.
-    """
-    output_dir = os.path.join(
-        params.ds.sys,
-        params.prepro.save_dir,
-    )
-
-    landmarks_dir = os.path.join(output_dir, "landmarks")
-    volumes_dir = os.path.join(output_dir, "volumes")
-    csv_dir = os.path.join(landmarks_dir, "csv")
-    fcsv_dir = os.path.join(landmarks_dir, "fcsv")
-
-    directories = [
-        output_dir,
-        landmarks_dir,
-        volumes_dir,
-        csv_dir,
-        fcsv_dir,
-    ]
-    for directory in directories:
-        if not os.path.exists(directory):
-            os.mkdir(directory)
-
-    return output_dir, landmarks_dir, volumes_dir, csv_dir, fcsv_dir
-
 def initialize_gtpp_model(device, checkpoint_path):
     """
     Initialize SonoNet, optionally load its checkpoint, and enable
     evaluation mode.
-
-    In the original pipeline, this step runs when
-    params.prepro.gtpp is enabled.
     """
     model_config = Config()
 
@@ -210,112 +129,10 @@ def initialize_gtpp_model(device, checkpoint_path):
     model.eval()
     return model
 
-def prepare_sample_paths(dataframe, index, params):
-    """
-    Extract sample identifiers and construct input and output paths.
-
-    Preserve the original dataframe access and output-path concatenation.
-    """
-    image_path = os.path.join(dataframe.loc[index, "fscan"])
-    sample_name = dataframe.loc[index, "osid"]
-
-    save_image_path = (
-        params.ds.sys
-        + params.prepro.save_dir
-        + "/"
-        + dataframe.loc[index, "mscan"]
-    )
-
-    save_csv_path = (
-        params.ds.sys
-        + params.prepro.save_dir
-        + "/"
-        + dataframe.loc[index, "mcsv"]
-    )
-
-    save_landmark_path = (
-        params.ds.sys
-        + params.prepro.save_dir
-        + "/"
-        + dataframe.loc[index, "mlmk"]
-    )
-
-    landmark_path = dataframe.loc[index, "_fcsv"]
-
-    return (
-        image_path,
-        sample_name,
-        save_image_path,
-        save_csv_path,
-        save_landmark_path,
-        landmark_path,
-    )
-
-def load_landmark_table(
-    landmark_path,
-    sample_name,
-    dataframe,
-    index,
-    missing_count,
-    logger,
-):
-    """
-    Load the landmark table and retain the original failure reporting.
-
-    Return None on loading failure so the future main loop can execute
-    the original continue statement.
-    """
-    try:
-        landmark_table = pd.read_csv(landmark_path)
-
-    except Exception as error:
-        logger.error(str(error))
-        missing_count += 1
-        logger.warning(
-            f"Could not load landmarks from {landmark_path} "
-            f"for {sample_name}! Skipping!! Count: {missing_count}"
-        )
-        landmark_table = None
-
-    return landmark_table, missing_count
-
-def load_volume_and_landmarks(
-    image_path,
-    landmark_table,
-    index_order='F'
-):
-    """
-    Check landmark count, load the XYZ volume, extract spacing, and
-    convert landmark coordinates from millimeters to pixels.
-
-    A count other than 19 produces a warning but does not stop processing.
-    """
-    landmarks_mm = get_matrix_of_lmks(landmark_table)
-    # Read the image in the original XYZ index order.
-    volume, header = extract_image(
-        image_path,
-        index_order=index_order
-    )
-    spacing = get_spacing(header)
-    template = create_template(spacing)
-    landmarks_pix = landmarks_mm / spacing
-
-    return (
-        volume,
-        header,
-        spacing,
-        template,
-        landmarks_mm,
-        landmarks_pix,
-    )
-
 def downsample_volume(volume, spacing, downsample):
     """
     Apply the original stride-based volume downsampling.
-
-    In the original pipeline, this step runs when preprocessing.gtpp or
-    preprocessing.downsample is enabled. Landmark coordinates are not
-    modified by this operation.
+    Landmark coordinates are not modified by this operation.
     """
 
     spacing = np.multiply(spacing, downsample)
@@ -328,7 +145,7 @@ def downsample_volume(volume, spacing, downsample):
 
     return volume, spacing
 
-def pad_volume(volume, landmarks_pix, params, logger):
+def pad_volume(volume, landmarks_pix, desired_size):
     """
     Pad the volume to the configured size and shift landmark coordinates.
 
@@ -336,10 +153,6 @@ def pad_volume(volume, landmarks_pix, params, logger):
     Return a validity flag so the main loop can retain its skip behavior.
 
     """
-    desired_size = (
-        params.prepro.gtpp.model.desired_size
-    )
-
     diff_size = (
         np.array(desired_size) - np.array(volume.shape[0:3])
     )
@@ -378,7 +191,6 @@ def pad_volume(volume, landmarks_pix, params, logger):
         np.array(volume.shape),
         np.array(desired_size),
     ):
-        logger.warning("Skipped inconsistent dimension!!!!")
         return volume, landmarks_pix, False
 
     landmark_padding = np.array(
@@ -389,7 +201,7 @@ def pad_volume(volume, landmarks_pix, params, logger):
 
     return volume, landmarks_pix, True
 
-def resample_volume(volume, spacing, params):
+def resample_volume(volume, spacing, new_size, new_spacing):
     """
     Resample the volume to the configured spacing and size.
 
@@ -398,10 +210,7 @@ def resample_volume(volume, spacing, params):
     """
     image = sitk.GetImageFromArray(volume)
     image.SetSpacing(spacing)
-
-    new_spacing = params.prepro.bspline.spacing
-    new_size = params.prepro.bspline.size
-
+    
     # Configure output geometry and the interpolation method.
     resampler = sitk.ResampleImageFilter()
     resampler.SetOutputSpacing(new_spacing)
@@ -412,106 +221,412 @@ def resample_volume(volume, spacing, params):
 
     resampled_image = resampler.Execute(image)
 
-    volume = sitk.GetArrayFromImage(resampled_image)
-    spacing = new_spacing
+    return sitk.GetArrayFromImage(resampled_image), new_spacing
 
-    return volume, spacing
+def do_nothing(volume, spacing, landmarks_mm, landmarks_table, save_im_path, save_csv_path, save_lmk_path,
+                          index_order='F'):
 
-def preprocess(dataframe, params, logger=None):
-    if logger is None:
-        logger = logging.getLogger('my_project_logger') 
+    template = create_template(spacing)
+    # volume = np.transpose(volume, (2, 1, 0))
+    
+    nrrd.write(
+        save_im_path,
+        volume,
+        header=template,
+        index_order=index_order
+    )
+    save_transformed_landmarks(
+        landmarks_mm,
+        landmarks_table,
+        save_csv_path,
+        save_lmk_path,
+    )
 
-    filenames, filedirs, trimmed_filedirs, plane_metadata = prepare_dataset_metadata(dataframe)
+def SonoNet_preprocess(volume, spacing, landmarks_mm, landmarks_table, save_im_path, save_csv_path, save_lmk_path, ct,
+                          index_order='F', 
+                          device='cuda', 
+                          checkpoint_path="checkpoints/best_model_514", 
+                          desired_size=[256, 256, 256], 
+                          seed_val=42, 
+                          int_rad=False, 
+                          test_it=3, 
+                          downsample=2
+                          ):
+    volume, spacing = downsample_volume(volume, spacing, downsample)
+    landmarks_pix = landmarks_mm / spacing
+    template = create_template(spacing)
+    volume, landmarks_pix, cons = pad_volume(volume, landmarks_pix, desired_size) 
+    if not cons:
+        return
+    model = initialize_gtpp_model(device, checkpoint_path)
+    volume = torch.permute(volume, (2, 1, 0))
+    volume, landmarks_pix, ct = standardize_with_model(model, device, volume, landmarks_pix, 
+                                                       ct, 
+                                                       desired_size, 
+                                                       seed_val, int_rad, test_it)
+    volume = torch.permute(volume, (2, 1, 0))
+    volume = volume.cpu().numpy().astype(np.float32)
+    # Hard coded to make 128x128x128
+    volume, spacing = downsample_volume(volume, spacing, downsample)
+    landmarks_pix = landmarks_pix / 2
+    template = create_template(spacing)
+
+    nrrd.write(
+        save_im_path,
+        volume,
+        header=template,
+        index_order=index_order
+    )
+    
+    save_transformed_landmarks(
+        landmarks_pix * spacing,
+        landmarks_table,
+        save_csv_path,
+        save_lmk_path,
+    )
+    return ct
+
+def fix_size(volume, spacing, landmarks_mm, landmarks_table, save_im_path, save_csv_path, save_lmk_path, ct,
+             desired_size=[128, 128, 128], 
+             index_order='F', 
+             downsample=4
+             ):
+    volume, spacing = downsample_volume(volume, spacing, downsample)
+    landmarks_pix = landmarks_mm / spacing
+    template = create_template(spacing)
+    volume, landmarks_pix, cons = pad_volume(volume, landmarks_pix, desired_size) 
+    if not cons:
+        return ct
+    volume = volume.cpu().numpy().astype(np.float32)
+    nrrd.write(
+        save_im_path,
+        volume,
+        header=template,
+        index_order=index_order
+    )
+    save_transformed_landmarks(
+        landmarks_pix * spacing,
+        landmarks_table,
+        save_csv_path,
+        save_lmk_path,
+    )
+    return ct+1
+
+def resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample_name,
+                      desired_size, index_order, desired_spacing=[1.0, 1.0, 1.0]
+                      ):
+    
+    with open("doc/info//gt.txt") as f:
+        filenames = f.read().splitlines()
+    plane_metadata = json.loads(filenames[0])
+
+    volume, spacing = resample_volume(volume, spacing, desired_size, desired_spacing)
+    landmarks_pix = landmarks_mm / spacing
+    template = create_template(spacing)
+    # PyTorch transformation accepts ZYX.
+    volume = np.transpose(volume, (2, 1, 0))
+    volume, landmarks_pix, ct = standardize_with_gt(plane_metadata, sample_name, volume, spacing, landmarks_pix, ct)
+    volume = np.transpose(volume, (2, 1, 0))
+    
+    nrrd.write(
+        save_im_path,
+        volume,
+        header=template,
+        index_order=index_order
+    )
+    save_transformed_landmarks(
+        landmarks_pix * spacing,
+        template_table,
+        save_csv_path,
+        save_lmk_path,
+    )
+    return ct
+
+def preprocess_loop(df, index_order, sup_save_dir, downsampling, desired_size, seed_val, test_it, int_rad, checkpoint_path, device):
+    # test_loaders(train_dl)
+    landmarks_dir = os.path.join(sup_save_dir, "landmarks")
+    volumes_dir = os.path.join(sup_save_dir, "volumes")
+    csv_dir = os.path.join(landmarks_dir, "csv")
+    fcsv_dir = os.path.join(landmarks_dir, "fcsv")
+
+    directories = [
+        sup_save_dir,
+        landmarks_dir,
+        volumes_dir,
+        csv_dir,
+        fcsv_dir,
+    ]
+    for directory in directories:
+        if not os.path.exists(directory):
+            os.mkdir(directory)
+
     ct = 0
-    ct_not_found = 0
-    dataframe.loc[:, 'csvfound'] = True
-    create_output_directories(params)
-    index_order = params.prepro.index_order
-
-    # Restrict processing to the requested filenames when a sample list is provided.
-    sample_list = getattr(params.prepro, "sample_list", None)
-    print(sample_list)
-    for index, filename in tqdm(enumerate(filenames), total=len(filenames)):
-        image_path, sample_name, save_image_path, save_csv_path, save_landmark_path, landmark_path = prepare_sample_paths(dataframe, index, params)
-        if sample_list is not None and dataframe.loc[index, "npid"] not in sample_list:
-                continue
-        # Skip processing if image already exists
-        if os.path.exists(save_image_path):
-            logger.warning("Attention! Image exists!")
+    t = tqdm(np.arange(len(df)), desc="Processing...")
+    curr = datetime.datetime.now()
+    template_table = get_table_template()
+    print(sup_save_dir)
+    for i in t:
+        sample = df.iloc[i]
+        volume, header = nrrd.read(sample["fscan"], index_order=index_order)
+        if len(volume.shape) == 4:
+            volume=volume[:, :, :, 0]
+        spacing = get_spacing(header)
+        landmarks_table = pd.read_csv(sample["_fcsv"])
+        landmarks_mm = get_matrix_of_lmks(landmarks_table)
+        save_im_path, save_csv_path, save_lmk_path = os.path.join(sup_save_dir, sample["mscan"]), os.path.join(sup_save_dir, sample["mcsv"]), os.path.join(sup_save_dir, sample["mlmk"])
+        if os.path.exists(save_im_path):
             continue
+        # do_nothing(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, index_order)
+        # ct = SonoNet_preprocess(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct,
+        #                         device=device, 
+        #                         checkpoint_path=checkpoint_path, 
+        #                         desired_size=desired_size, 
+        #                         seed_val=seed_val, 
+        #                         int_rad=int_rad, 
+        #                         test_it=test_it, 
+        #                         downsample=downsampling
+        #                         )
+        # ct = fix_size(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, 
+        #        desired_size=np.array(desired_size)/2, index_order=index_order, downsample=downsampling*2)
+        ct = resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample["osid"],
+                desired_size=desired_size, index_order=index_order)        
+        t.set_description(f"Images processed ==> {ct}/{i+1} in {datetime.datetime.now()-curr} s. Average computing: {(datetime.datetime.now()-curr)/ct} ")
 
-        landmark_table, ct_not_found = load_landmark_table(landmark_path, sample_name, dataframe, index, ct_not_found, logger)
-        if landmark_table is None:
-            continue
-        if len(landmark_table) != 19:
-            logger.warning(
-                "Something wrong!! Landmark count mismatch: %s",
-                filename,
-            )
+    return ct
 
-        volume, header, spacing, template, landmarks_mm, landmarks_pix = load_volume_and_landmarks(image_path, landmark_table, index_order)
-        # volume = filter_3d_image(
-        #     volume,
-        #     params.prepro.filter.filter_size,
-        #     params.prepro.filter.mode,
-        # )
+# def prepare_sample_paths(dataframe, index, params):
+#     """
+#     Extract sample identifiers and construct input and output paths.
 
-        if params.prepro.path0: # Do nothing
-            template = create_template(spacing)
-            volume = np.transpose(volume, (2, 1, 0))
-            landmarks_pix = landmarks_mm / spacing
+#     Preserve the original dataframe access and output-path concatenation.
+#     """
+#     image_path = os.path.join(dataframe.loc[index, "fscan"])
+#     sample_name = dataframe.loc[index, "osid"]
 
-        elif params.prepro.path1: # SonoNet 3DFetus
-            # Step 1
-            volume, spacing = downsample_volume(volume, spacing, downsample=params.prepro.downsampling_factor)
-            landmarks_pix = landmarks_mm / spacing
-            template = create_template(spacing)
-            # Step 2
-            volume, landmarks_pix, consistent = pad_volume(volume, landmarks_pix, params, logger) 
-            if not consistent:
-                continue
-            # Step 3
-            model = initialize_gtpp_model(params.device, params.prepro.checkpoint_path)
-            # PyTorch transformation accepts ZYX.
-            volume = torch.permute(volume, (2, 1, 0))
-            volume, landmarks_pix, ct = standardize_with_model(params, model, params.device, volume, landmarks_pix, ct)
-            volume = volume.cpu().numpy().astype(np.float32)
+#     save_image_path = (
+#         params.ds.sys
+#         + params.prepro.save_dir
+#         + "/"
+#         + dataframe.loc[index, "mscan"]
+#     )
 
-        elif params.prepro.path2: # GT alignment- PIPPI2026
-            volume, spacing = resample_volume(volume, spacing, params)
-            landmarks_pix = landmarks_mm / spacing
-            template = create_template(spacing)
-            # PyTorch transformation accepts ZYX.
-            volume = np.transpose(volume, (2, 1, 0))
-            volume, landmarks_pix, ct = standardize_with_gt(plane_metadata, sample_name, volume, spacing, landmarks_pix, ct, logger)
+#     save_csv_path = (
+#         params.ds.sys
+#         + params.prepro.save_dir
+#         + "/"
+#         + dataframe.loc[index, "mcsv"]
+#     )
 
-        elif params.prepro.path3: # downsample-pad-standardize-resample 
-            # Step 1
-            volume, spacing = downsample_volume(volume, spacing, downsample=params.prepro.downsampling_factor)
-            landmarks_pix = landmarks_mm / spacing
-            template = create_template(spacing)
-            # Step 2
-            volume, landmarks_pix, consistent = pad_volume(volume, landmarks_pix, params, logger) 
-            if not consistent:
-                continue
-            # Step 3
-            model = initialize_gtpp_model(params)
-            # PyTorch transformation accepts ZYX.
-            volume = torch.permute(volume, (2, 1, 0))
-            volume, landmarks_pix, ct = standardize_with_model(params, model, params.device, volume, landmarks_pix, ct)
-            volume = volume.cpu().numpy().astype(np.float32)
-            landmarks_mm = landmarks_pix * spacing
-            # Update spacing and resample volume.
-            volume, spacing = resample_volume(volume, spacing, params)
-            landmarks_pix = landmarks_mm / spacing
-            template = create_template(spacing)
+#     save_landmark_path = (
+#         params.ds.sys
+#         + params.prepro.save_dir
+#         + "/"
+#         + dataframe.loc[index, "mlmk"]
+#     )
+
+#     landmark_path = dataframe.loc[index, "_fcsv"]
+
+#     return (
+#         image_path,
+#         sample_name,
+#         save_image_path,
+#         save_csv_path,
+#         save_landmark_path,
+#         landmark_path,
+#     )
+
+# def load_landmark_table(
+#     landmark_path,
+#     sample_name,
+#     dataframe,
+#     index,
+#     missing_count,
+#     logger,
+# ):
+#     """
+#     Load the landmark table and retain the original failure reporting.
+
+#     Return None on loading failure so the future main loop can execute
+#     the original continue statement.
+#     """
+#     try:
+#         landmark_table = pd.read_csv(landmark_path)
+
+#     except Exception as error:
+#         logger.error(str(error))
+#         missing_count += 1
+#         logger.warning(
+#             f"Could not load landmarks from {landmark_path} "
+#             f"for {sample_name}! Skipping!! Count: {missing_count}"
+#         )
+#         landmark_table = None
+
+#     return landmark_table, missing_count
+
+# def swap_xz_coordinates(lmks):
+#     """
+#     Swaps the x and z coordinates of each landmark point in the given array.
+
+#     Args:
+#         lmks (numpy.ndarray or torch.Tensor): A 2D array of landmarks with shape (N, 3), 
+#                                               where N is the number of landmarks, and the 
+#                                               coordinates are [x, y, z].
+#     Returns:
+#         numpy.ndarray or torch.Tensor: The array with x and z coordinates swapped.
+#     """
+#     lmks[:, [0, 2]] = lmks[:, [2, 0]]
+#     return lmks
+# def prepare_dataset_metadata(dataframe):
+#     """
+#     Extract filenames and scan directories, load ground-truth plane
+#     metadata, and initialize the landmark-file availability flag.
+
+#     The trimmed directory list is retained from the original code,
+#     although it is not subsequently used there.
+#     """
+#     filenames = list(dataframe["fcaso"].values)
+#     filedirs = list(dataframe["fscan"].values)
+
+#     plane_metadata = json.loads(
+#         get_file_list("doc/info//gt.txt")[0]
+#     )
+
+#     trimmed_filedirs = []
+
+#     for filedir in filedirs:
+#         parts = filedir.strip("/").split("/")
+#         trimmed_filedirs.append("/".join(parts[3:]))
+
+#     dataframe.loc[:, "csvfound"] = True
+
+#     return filenames, filedirs, trimmed_filedirs, plane_metadata
+
+# def create_output_directories(params):
+#     """
+#     Build and create the original output directory structure.
+
+#     Directory creation retains the original existence checks and os.mkdir
+#     calls rather than introducing recursive directory creation.
+#     """
+#     output_dir = os.path.join(
+#         params.ds.sys,
+#         params.prepro.save_dir,
+#     )
+
+#     landmarks_dir = os.path.join(output_dir, "landmarks")
+#     volumes_dir = os.path.join(output_dir, "volumes")
+#     csv_dir = os.path.join(landmarks_dir, "csv")
+#     fcsv_dir = os.path.join(landmarks_dir, "fcsv")
+
+#     directories = [
+#         output_dir,
+#         landmarks_dir,
+#         volumes_dir,
+#         csv_dir,
+#         fcsv_dir,
+#     ]
+#     for directory in directories:
+#         if not os.path.exists(directory):
+#             os.mkdir(directory)
+
+#     return output_dir, landmarks_dir, volumes_dir, csv_dir, fcsv_dir
+
+
+# def preprocess(dataframe, params, logger=None):
+#     if logger is None:
+#         logger = logging.getLogger('my_project_logger') 
+
+#     filenames, filedirs, trimmed_filedirs, plane_metadata = prepare_dataset_metadata(dataframe)
+#     ct = 0
+#     ct_not_found = 0
+#     dataframe.loc[:, 'csvfound'] = True
+#     create_output_directories(params)
+#     index_order = params.prepro.index_order
+
+#     # Restrict processing to the requested filenames when a sample list is provided.
+#     sample_list = getattr(params.prepro, "sample_list", None)
+#     print(sample_list)
+#     for index, filename in tqdm(enumerate(filenames), total=len(filenames)):
+#         image_path, sample_name, save_image_path, save_csv_path, save_landmark_path, landmark_path = prepare_sample_paths(dataframe, index, params)
+#         if sample_list is not None and dataframe.loc[index, "npid"] not in sample_list:
+#                 continue
+#         # Skip processing if image already exists
+#         if os.path.exists(save_image_path):
+#             logger.warning("Attention! Image exists!")
+#             continue
+
+#         landmark_table, ct_not_found = load_landmark_table(landmark_path, sample_name, dataframe, index, ct_not_found, logger)
+#         if landmark_table is None:
+#             continue
+#         if len(landmark_table) != 19:
+#             logger.warning(
+#                 "Something wrong!! Landmark count mismatch: %s",
+#                 filename,
+#             )
+
+#         volume, header, spacing, template, landmarks_mm, landmarks_pix = load_volume_and_landmarks(image_path, landmark_table, index_order)
+#         # volume = filter_3d_image(
+#         #     volume,
+#         #     params.prepro.filter.filter_size,
+#         #     params.prepro.filter.mode,
+#         # )
+
+#         if params.prepro.path0: # Do nothing
+#             template = create_template(spacing)
+#             volume = np.transpose(volume, (2, 1, 0))
+#             landmarks_pix = landmarks_mm / spacing
+
+#         elif params.prepro.path1: # SonoNet 3DFetus
+#             # Step 1
+#             volume, spacing = downsample_volume(volume, spacing, downsample=params.prepro.downsampling_factor)
+#             landmarks_pix = landmarks_mm / spacing
+#             template = create_template(spacing)
+#             # Step 2
+#             volume, landmarks_pix, consistent = pad_volume(volume, landmarks_pix, params, logger) 
+#             if not consistent:
+#                 continue
+#             # Step 3
+#             model = initialize_gtpp_model(params.device, params.prepro.checkpoint_path)
+#             # PyTorch transformation accepts ZYX.
+#             volume = torch.permute(volume, (2, 1, 0))
+#             volume, landmarks_pix, ct = standardize_with_model(params, model, params.device, volume, landmarks_pix, ct)
+#             volume = volume.cpu().numpy().astype(np.float32)
+
+#         elif params.prepro.path2: # GT alignment- PIPPI2026
+#             volume, spacing = resample_volume(volume, spacing, params)
+#             landmarks_pix = landmarks_mm / spacing
+#             template = create_template(spacing)
+#             # PyTorch transformation accepts ZYX.
+#             volume = np.transpose(volume, (2, 1, 0))
+#             volume, landmarks_pix, ct = standardize_with_gt(plane_metadata, sample_name, volume, spacing, landmarks_pix, ct, logger)
+
+#         elif params.prepro.path3: # downsample-pad-standardize-resample 
+#             # Step 1
+#             volume, spacing = downsample_volume(volume, spacing, downsample=params.prepro.downsampling_factor)
+#             landmarks_pix = landmarks_mm / spacing
+#             template = create_template(spacing)
+#             # Step 2
+#             volume, landmarks_pix, consistent = pad_volume(volume, landmarks_pix, params, logger) 
+#             if not consistent:
+#                 continue
+#             # Step 3
+#             model = initialize_gtpp_model(params)
+#             # PyTorch transformation accepts ZYX.
+#             volume = torch.permute(volume, (2, 1, 0))
+#             volume, landmarks_pix, ct = standardize_with_model(params, model, params.device, volume, landmarks_pix, ct)
+#             volume = volume.cpu().numpy().astype(np.float32)
+#             landmarks_mm = landmarks_pix * spacing
+#             # Update spacing and resample volume.
+#             volume, spacing = resample_volume(volume, spacing, params)
+#             landmarks_pix = landmarks_mm / spacing
+#             template = create_template(spacing)
             
-        elif params.prepro.path5: # resample-swap
-            volume, spacing = resample_volume(volume, spacing, params)
-            landmarks_pix = landmarks_mm / spacing
-            landmarks_pix = swap_xz_coordinates(landmarks_pix)
-            template = create_template(spacing)
+#         elif params.prepro.path5: # resample-swap
+#             volume, spacing = resample_volume(volume, spacing, params)
+#             landmarks_pix = landmarks_mm / spacing
+#             landmarks_pix = swap_xz_coordinates(landmarks_pix)
+#             template = create_template(spacing)
 
-        # save_processed_sample(volume, landmarks_pix, spacing, template, landmark_table, save_image_path, save_csv_path, save_landmark_path, write_index_order)
+#         # save_processed_sample(volume, landmarks_pix, spacing, template, landmark_table, save_image_path, save_csv_path, save_landmark_path, write_index_order)
 
-    return ct, ct_not_found, sample_list, params
+#     return ct, ct_not_found, sample_list, params
