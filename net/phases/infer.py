@@ -168,14 +168,14 @@ def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, c
 
 
 def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t,
-                        check_vis, spacing, radii, detector, device):
+                        check_vis, spacing, diameters, detector, device):
     """
     Compute the AELA curve of every landmark of one sample.
 
     Returns:
-        torch.Tensor: Curves of shape (L, len(radii)). Non-scored landmarks are NaN.
+        torch.Tensor: Curves of shape (L, len(diameters)). Non-scored landmarks are NaN.
     """
-    curves = torch.full((len(lmks), len(radii)), torch.nan)
+    curves = torch.full((len(lmks), len(diameters)), torch.nan)
     # Landmarks to score: all of them, or only the annotated ones.
     scored = vis_t.bool().tolist() if check_vis else [True] * len(lmks)
     for i in range(len(lmks)):
@@ -183,7 +183,7 @@ def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t
             continue
         curves[i] = compute_aela(
             output_heatmap[i].unsqueeze(0), target_coords[i], distance_map[i],
-            spacing=spacing, radii=radii, save_dir=None,
+            spacing=spacing, diameters=diameters, save_dir=None,
             detector=detector, show=False, device=device,
         )
     return curves
@@ -196,22 +196,24 @@ def should_plot_landmark(nsid, save_figures):
 # ---------------------------------------------------------------------------
 # Curves
 # ---------------------------------------------------------------------------
-def plot_aela_figure(radii, edr, save_dir='average_expected_local_accuracy.png', show=False):
+def plot_aela_figure(diameters, edr, save_dir='average_expected_local_accuracy.png', show=False):
     """
     Plot the average expected local accuracy (AELA) figure.
 
     Args:
-        radii (list or torch.Tensor): Radii in mm.
-        edr (list or torch.Tensor): Average expected local accuracy values.
+        diameters (list or torch.Tensor): Diameters in mm of the balls around the ground truth.
+        edr (list or torch.Tensor): Average expected local accuracy values in mm.
         save_dir (str): Path to save the figure.
     """
-    upper_limit = [0.75 * r for r in radii]  # 3/4 upper limit
+    # A random point in a ball of radius r is 3/4 r away from its center on average.
+    # The ball radius is half of the plotted diameter.
+    upper_limit = [0.75 * d / 2 for d in diameters]
 
     plt.figure(figsize=(10, 6))
-    plt.plot(radii, edr, label='Detector')
-    plt.plot(radii, upper_limit, linestyle='--', color='blue', label='Upper Limit')
+    plt.plot(diameters, edr, label='Detector')
+    plt.plot(diameters, upper_limit, linestyle='--', color='blue', label='Upper Limit')
     plt.legend(loc='best')
-    plt.xlabel('Radius (mm)')
+    plt.xlabel('Ball diameter (mm)')
     plt.ylabel('Average Expected Local Accuracy (AELA)')
     plt.yscale('log')
     plt.grid(True)
@@ -225,21 +227,18 @@ def plot_aela_figure(radii, edr, save_dir='average_expected_local_accuracy.png',
     plt.close()  # Free memory
 
 
-def convert_mm_to_voxel_radii(radii_mm, spacing):
+def convert_diameters_to_voxel_radii(diameters_mm, spacing):
     """
-    Convert radii in mm to integer voxel radii of the distance map.
-
-    The division by 2 is kept from the original implementation, it is not explained anywhere
-    and should be confirmed.
+    Convert ball diameters in mm to integer ball radii in voxels.
 
     Args:
-        radii_mm (torch.Tensor): Radii in mm, shape (R,).
+        diameters_mm (torch.Tensor): Ball diameters in mm, shape (R,).
         spacing (float): Isotropic voxel size in mm.
 
     Returns:
-        list: R integer radii in voxels.
+        list: R integer radii in voxels, the radius being half of the diameter.
     """
-    return [int(r / spacing / 2) for r in radii_mm]
+    return [int(d / 2 / spacing) for d in diameters_mm]
 
 
 def mask_outside_radius(heatmap, distance_map, radius):
@@ -277,7 +276,7 @@ def compute_aela(
     target_coord,
     distance_map,
     spacing,
-    radii,
+    diameters,
     device,
     save_dir='curve.png',
     detector='argmax',
@@ -286,39 +285,38 @@ def compute_aela(
     """
     Compute the average expected local accuracy (AELA) curve of one landmark.
 
-    For each radius, the peak is searched only inside a ball around the ground truth, and the
-    error in mm of that restricted peak is recorded. Position 0 of the curve is the zero radius
-    (error 0), and position k + 1 holds the error for radii[k]. The last radius is not evaluated.
+    For each ball diameter, the peak is searched only inside a ball around the ground truth,
+    and the error in mm of that restricted peak is recorded. Position k holds the error for
+    diameters[k]. A ball smaller than one voxel has no valid prediction, its error is set to 0.
 
     Args:
         output (torch.Tensor): Logits of one landmark, shape (1, D, H, W).
         target_coord (torch.Tensor): Ground truth voxel coordinate, shape (3,).
         distance_map (torch.Tensor): Distance in voxels to the landmark, shape (D, H, W).
         spacing (float): Isotropic voxel size in mm.
-        radii (torch.Tensor): Radii in mm, shape (R,).
+        diameters (torch.Tensor): Ball diameters in mm, shape (R,).
         device (str or torch.device): Device of the coordinates.
         save_dir (str): Path to save the figure, used only if show is True.
         detector (str): Peak detector: 'argmax', 'com' or 'dsnt'.
         show (bool): Plot the curve.
 
     Returns:
-        torch.Tensor: Error in mm for each radius, shape (R,).
+        torch.Tensor: Error in mm for each diameter, shape (R,).
     """
-    voxel_radii = convert_mm_to_voxel_radii(radii, spacing)
-    distances = torch.zeros(len(voxel_radii), dtype=torch.float32)
+    voxel_radii = convert_diameters_to_voxel_radii(diameters, spacing)
+    errors = torch.zeros(len(voxel_radii), dtype=torch.float32)
 
-    for ind, radius in enumerate(voxel_radii[:-1]):
-        # A ball of zero voxels contains no valid prediction, its error stays 0.
+    for ind, radius in enumerate(voxel_radii):
         if radius == 0:
             continue
-        distances[ind + 1] = compute_radius_error(
+        errors[ind] = compute_radius_error(
             output, target_coord, distance_map, radius, spacing, detector, device
         )
 
     if show:
-        plot_aela_figure(radii, distances.tolist(), save_dir=save_dir, show=True)
+        plot_aela_figure(diameters, errors.tolist(), save_dir=save_dir, show=True)
 
-    return distances
+    return errors
 
 # ---------------------------------------------------------------------------
 # Evaluation recorder (only used when eval=True)
@@ -366,7 +364,8 @@ class EvalRecorder:
 
         self.output_dir = os.path.join(experiment_dir, "eval")
         os.makedirs(self.output_dir, exist_ok=True)
-        self.radii = torch.linspace(1, self.radius_eval, self.radius_num)
+        # Ball diameters in mm, the x-axis of every curve.
+        self.diameters = torch.linspace(0, self.radius_eval, self.radius_num)
 
         # NaN (not zero) so skipped samples do not bias the nanmean of the curves.
         self.curves = torch.full((len(lmks), num_samples, self.radius_num), torch.nan)
@@ -410,7 +409,7 @@ class EvalRecorder:
         """Compute the AELA curve of every landmark of the sample and store it."""
         self.curves[:, sample_ind, :] = compute_sample_aela(
             output_heatmap, sample.target_coords, distance_map, self.lmks, sample.vis_t,
-            self.check_vis, get_isotropic_spacing(sample.spacings), self.radii,
+            self.check_vis, get_isotropic_spacing(sample.spacings), self.diameters,
             self.detector, self.device,
         )
 
@@ -472,11 +471,10 @@ class EvalRecorder:
 
     def finalize(self):
         """Average the curves over samples, then save them as CSV and PNG per landmark."""
-        plot_radii = torch.linspace(0, self.radius_eval, self.radius_num)
         for i, lmk in enumerate(self.lmks):
             mean_curve = self.curves[i].nanmean(dim=0)
             np.savetxt(os.path.join(self.output_dir, f"{lmk}_curve_mean.csv"), mean_curve, delimiter=",")
-            plot_aela_figure(plot_radii, mean_curve,
+            plot_aela_figure(self.diameters, mean_curve,
                              save_dir=os.path.join(self.output_dir, f"{lmk}_curve_mean.png"))
         gc.collect()
 
