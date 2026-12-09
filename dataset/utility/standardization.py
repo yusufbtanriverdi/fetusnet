@@ -24,7 +24,7 @@ max_euler = [(0.0)*torch.pi,              # Maximum range to sample the three Eu
 
 def standardize_with_model(params, model, device, V, L_in_pix, ct):
     V = V.unsqueeze(0)
-    params = params.preprocessing.gtpp
+    params = params.prepro.gtpp
     # INITIALIZE MODEL CONFIG SET
     if params.model.seed_val is not None:
         gen = torch.torch.Generator()

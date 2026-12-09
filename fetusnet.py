@@ -12,14 +12,14 @@ import torchio as tio
 import wandb
 import yaml
 
-from dataset.generate_targets import generate
 from dataset.preprocess import preprocess
 from dataset.statistics.prepare import prepare
 from dataset.statistics.split import crossfold_split
-from dataset.utility.loaders import get_test_dl, get_train_val_dl
+from dataset.MyDataset import get_test_dl, get_train_val_dl
+from scripts.script_generate_targets import generate
 from logger_setup import setup_logger
-from net.config.parser import setup_config
-from net.config.wandb import initialize_wandb
+from config.parser import setup_config
+from config.wandb import initialize_wandb
 from net.model.utility.checkpoints import load_checkpoint, save_checkpoint
 from net.model.utility.get_fresh_model import get_fresh_model
 from net.phases.infer import infer_one_ep
@@ -185,7 +185,7 @@ if params.mode == 'presplit':
 if params.mode == 'preprocess':
     ct, ct_not_found, sample_list, params = preprocess(main_dataframe, params, logger)
     # Save the preprocessing summary alongside the generated outputs.
-    log_path = os.path.join(params.ds.sys, params.preprocessing.save_dir, "preprocessing_summary.log")
+    log_path = os.path.join(params.ds.sys, params.prepro.save_dir, "preprocessing_summary.log")
     summary = "\n".join([
         f"ct: {ct}",
         f"ct_not_found: {ct_not_found}",
@@ -194,7 +194,7 @@ if params.mode == 'preprocess':
         pformat(sample_list),
         "",
         "params:",
-        pformat(params.preprocessing),
+        pformat(params.prepro),
         "",
     ])
     with open(log_path, 'w') as f:

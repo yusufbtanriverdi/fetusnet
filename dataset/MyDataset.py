@@ -1,5 +1,5 @@
 import os
-
+import warnings
 import numpy as np
 import pandas as pd
 import torch
@@ -7,7 +7,61 @@ import torchio as tio
 from torch.utils.data import Dataset
 
 from dataset.preprocess import extract_image
-from dataset.target import gaussian_heatmap
+
+def create_gaussian_heatmap(coord, template, alpha = 3, eps=1e-6, clip=False, mask=False):
+
+    """
+    Compute the Gaussian distribution value based on distance from a landmark.
+
+    Args:
+    coord : array-like
+        Landmark coordinates, i.e., the mean of the Gaussian.
+    template : np.ndarray volume that corresponds to this gaussian heatmap. 
+    alpha : float
+        Coefficient controlling the spread of the Gaussian. If 0, a delta function is created.
+    eps : float
+        Threshold below which Gaussian values are set to zero to avoid very small values.
+
+    Returns:
+    heatmap : a 3D matrix same shape as _template.shape_
+        Gaussian value at pixel x relative to the landmark.
+    """
+    # Convert from torch to numpy array.
+    # coord = coord.numpy()
+    # Unpack the input dimensions
+    D, H, W = template.shape
+    # Create a grid of all possible (d, h, w) pixel coordinates
+    # d_range: [0, 1, ..., D-1]
+    # h_range: [0, 1, ..., H-1]
+    # w_range: [0, 1, ..., W-1]
+    d_range = torch.arange(D)
+    h_range = torch.arange(H)
+    w_range = torch.arange(W)
+    
+    # Use np.meshgrid to create a coordinate grid for the entire heatmap
+    # d_grid, h_grid, w_grid each have shape (D, H, W) and represent all possible coordinates in 3D space
+    d_grid, h_grid, w_grid = torch.meshgrid(d_range, h_range, w_range, indexing='ij')
+    # Calculate the squared Euclidean distance for every coordinate in the grid relative to the landmark
+    distance = torch.sqrt((d_grid - coord[0])**2 + (h_grid - coord[1])**2 + (w_grid - coord[2])**2)
+
+    heatmap = torch.zeros_like(template, dtype=float)    
+    if alpha == 0:
+        heatmap[int(coord[0]), int(coord[1]), int(coord[2])] = 1.0
+
+    elif alpha < 0: 
+        raise ValueError("Alpha must be non-negative.")
+
+    else:
+        heatmap = torch.exp(-distance / (2 * alpha**2)) 
+        # {!} Clip very low values. 
+        # {?} 0 values might produce underflowing in softmax CE and may not be desirable. We want high penalties in the zero-information area!
+        if clip:
+            heatmap[heatmap < eps] = 0
+        if mask:
+            # Find indices where `template` is 0 and set corresponding heatmap values to 0
+            heatmap[template == 0] = 0
+
+    return heatmap, distance
 
 
 class MyDataset(Dataset):
@@ -119,7 +173,7 @@ class MyDataset(Dataset):
             coord = torch.tensor(coord, dtype=torch.float32)
             coord_tensor[i] = coord  # Store the coordinates in the tensor
             # Coords are in voxel coordinates, now. 
-            heatmap, distance = gaussian_heatmap.create_gaussian_heatmap(
+            heatmap, distance = create_gaussian_heatmap(
                         coord, volume, alpha=self.alpha, eps=self.eps, clip=self.clip, mask=self.mask
                 )  # Add dimension e.g, L, T, D, H, W
             
@@ -144,3 +198,129 @@ class MyDataset(Dataset):
         )
 
         return subject
+
+def get_train_val_dl(splitted_dataframe, params, transformations):
+    """
+    Create training and validation DataLoaders from a pre-split dataframe.
+
+    This function uses the provided split dataframe to generate `MyDataset` instances
+    for training and validation. It then wraps them with `torchio.SubjectsLoader`
+    to return ready-to-use DataLoaders.
+
+    Args:
+        splitted_dataframe (pd.DataFrame): DataFrame containing the full dataset with 
+            a 'set' column:
+                - 0: training samples
+                - 1: validation samples
+        params (Namespace): Configuration object with the following attributes:
+            - sys (str): Base system path.
+            - root (str): Dataset root folder.
+            - generate (bool): Whether to generate additional features or labels.
+            - alpha (float): Parameter passed to dataset.
+            - eps (float): Parameter passed to dataset.
+            - lmks (Any): Landmark information used in data loading.
+            - batch_size_train (int): Batch size for training DataLoader.
+            - batch_size_val (int): Batch size for validation DataLoader.
+            - num_workers (int): Number of subprocesses used for data loading.
+        transformations (Callable): A set of data transformations to apply to each sample.
+
+    Returns:
+        tuple:
+            - train_dl (tio.SubjectsLoader): DataLoader for training data.
+            - val_dl (tio.SubjectsLoader): DataLoader for validation data.
+    """
+
+    g_cpu = torch.Generator()  # Create a generator for CUDA
+    g_cpu.manual_seed(params.repro.generator_seed)  # Set the seed for reproducibility
+
+    # Create training and validation datasets
+    train_ds = MyDataset(
+        splitted_dataframe[splitted_dataframe['set'] == 0].reset_index(drop=True), # Subset for training
+        params.ds.sys + params.ds.root,                     # Root directory
+        (params.gh.alpha, params.gh.eps, params.gh.clip, params.gh.mask),                  # Additional parameters
+        params.target.lmks,                                          # Landmark information
+        params.ds.index_order,
+        transformations,                              # Preprocessing transformations
+
+    )
+    val_ds = MyDataset(
+        splitted_dataframe[splitted_dataframe['set'] == 1].reset_index(drop=True),   # Subset for validation
+        params.ds.sys + params.ds.root,                     # Root directory
+        (params.gh.alpha, params.gh.eps, params.gh.clip, params.gh.mask),                  # Additional parameters
+        params.target.lmks,                                          # Landmark information        
+        params.ds.index_order,
+        transformations,                              # Preprocessing transformations
+    )
+
+    if not len(train_ds) == 0:
+        # Create DataLoaders for training and validation datasets
+        train_dl = tio.SubjectsLoader(
+            dataset=train_ds,
+            batch_size=params.training.batch_size,  # Batch size for training
+            shuffle=True,                        # Shuffle training data
+            num_workers=params.training.num_workers,      # Number of worker threads
+            generator=g_cpu,                        # Use the generator for reproducibility
+        )
+    else:
+        warnings.warn("No train dataset found. Please be aware. Returning none.")
+        train_dl = None
+
+    if not len(val_ds) == 0:
+        val_dl = tio.SubjectsLoader(
+            dataset=val_ds,
+            batch_size=params.validation.batch_size,   # Batch size for validation
+            shuffle=False,                      # Do not shuffle validation data
+            num_workers=0      # Number of worker threads
+        )
+    else:
+        warnings.warn("No validation dataset found. Please be aware. Returning none.")
+        val_dl = None
+
+    return train_dl, val_dl
+
+
+def get_test_dl(splitted_dataframe, params, transformations):
+    """
+    Create a DataLoader for the test set using the provided parameters and transformations.
+
+    This function filters the input dataframe for test entries (where 'set' == 2),
+    initializes a dataset, and wraps it in a PyTorch-Ignite DataLoader for batch inference.
+
+    Args:
+        splitted_dataframe (pd.DataFrame): The full dataframe with a 'set' column where:
+                                           0 = train, 1 = val, 2 = test.
+        params (Namespace or dict-like): Configuration object containing:
+            - sys (str): System root path prefix.
+            - root (str): Relative dataset root path.
+            - generate (bool): Whether to use synthetic/generated data.
+            - alpha (float): Hyperparameter passed to the dataset.
+            - eps (float): Another dataset hyperparameter.
+            - lmks (list): List of landmark names.
+            - batch_size_test (int): Batch size for the test DataLoader.
+            - num_workers (int): Number of worker threads for data loading.
+        transformations (Callable): Transformations to apply to each sample (e.g., augmentation, normalization).
+
+    Returns:
+        torch.utils.data.DataLoader: DataLoader instance for the test set, ready for evaluation/inference.
+    """
+
+    # Create test dataset
+    test_ds = MyDataset(
+        splitted_dataframe[splitted_dataframe['set'] == 2].reset_index(drop=True), # Subset for test
+        params.ds.sys + params.ds.root,                    # Root directory
+        (params.gh.alpha, params.gh.eps, params.gh.clip, params.gh.mask),                  # Additional parameters
+        params.target.lmks,                                        # Landmark information
+        params.ds.index_order,
+        transformations,                             # Preprocessing transformations
+
+    )
+
+    # Create DataLoader for the test dataset
+    test_dl = tio.SubjectsLoader(
+        dataset=test_ds,
+        batch_size=params.validation.batch_size,  # Batch size for testing
+        shuffle=False,                      # Do not shuffle test data
+        num_workers=1,      # Number of worker threads
+    )
+
+    return test_dl

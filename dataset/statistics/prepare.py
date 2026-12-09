@@ -45,7 +45,7 @@ def prepare(params):
     # Initialize lists to hold patient and scan info dictionaries
     pinfo_df = []
     sinfo_df = []
-    save_dir = params.ds.sys + params.preprocessing.save_dir
+    save_dir = params.ds.sys + params.prepro.save_dir
     os.makedirs(save_dir, exist_ok=True)
     # Load ground truth data for standard planes from JSON file
     dicto = json.loads(get_file_list('doc/info//gt.txt')[0])

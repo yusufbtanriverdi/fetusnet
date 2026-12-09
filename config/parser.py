@@ -84,7 +84,7 @@ def print_custom_help(config_ns, help_ns):
 # OVERWRITE & MODE SETUP FUNCTION
 # ==========================================
 
-def setup_config(default_path="net/config/default.yaml", help_path="net/config/help.yaml"):
+def setup_config(default_path="config/default.yaml", help_path="config/help.yaml"):
     # 1. Load initial configurations
     config = load_yaml(default_path)
     help_cfg = load_yaml(help_path)

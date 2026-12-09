@@ -30,7 +30,7 @@ optimizer:
   sgd:
     momentum: 0.9
 
-preprocessing:
+prepro:
   label_dir: "doc/info/gt.txt"
   save_dir: "DATA/"
   filter:
@@ -83,8 +83,7 @@ preprocessing:
       only_grid_loss: true
       dropout: 0.5
     dic_name: "dictionary_transform_predicted"
-  read_index_order: "F"
-  write_index_order: "C"
+  index_order: "F"
   path1: false
   path2: false
   path3: false
