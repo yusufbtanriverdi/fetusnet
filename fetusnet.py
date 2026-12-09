@@ -19,7 +19,11 @@ from dataset.preprocess import preprocess_loop
 from dataset.statistics.prepare import prepare
 from dataset.statistics.split import crossfold_split
 from logger_setup import setup_logger
-from net.model.utility.checkpoints import load_checkpoint, save_checkpoint
+from net.model.utility.checkpoints import (
+    load_checkpoint,
+    resume_training,
+    save_checkpoint,
+)
 from net.model.utility.get_fresh_model import get_fresh_model
 from net.phases.infer import infer_one_ep
 from net.phases.train import train_one_ep
@@ -40,14 +44,27 @@ from utils import (
 )
 
 
-def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps, validate=True):
+def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps, training_state, validate=True):
+    """
+    Train and validate from training_state, which is fresh or restored from a checkpoint.
+
+    Args:
+        training_state (dict): model, criteria, optimizer, multi_noise_loss, best_val_loss, start_epoch.
+
+    Returns:
+        tuple: Train and validation losses of the epochs trained in this call.
+    """
     train_dl, val_dl = get_train_val_dl(dataframe, params, transformations=transformations)
     # Without a validation subset, validate on the test subset.
     if val_dl is None: val_dl = get_test_dl(dataframe, params, transformations=transformations)
     if val_dl is None: raise ValueError("Neither a validation nor a test subset was found.")
     logger.info(f"Training - validation subset sizes: {len(train_dl.dataset), len(val_dl.dataset)}")
-    # Initialize model, loss, optimizer
-    model, criteria, optimizer, multi_noise_loss, best_val_loss = get_fresh_model(params)
+    model, criteria, optimizer, multi_noise_loss, best_val_loss, start_epoch = (
+        training_state[key] for key in
+        ['model', 'criteria', 'optimizer', 'multi_noise_loss', 'best_val_loss', 'start_epoch']
+    )
+    if start_epoch >= params.training.epochs:
+        raise ValueError(f"Nothing to train, resuming at epoch {start_epoch} of {params.training.epochs}.")
     logger.info(optimizer)
     for criterion in criteria:
         logger.info(criterion)
@@ -56,7 +73,7 @@ def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps,
     val_losses = []
     val_loss = torch.inf
     # Epoch training loop
-    for epoch in range(params.training.epochs):
+    for epoch in range(start_epoch, params.training.epochs):
         logger.info(f" \n[Epoch {epoch + 1}/{params.training.epochs}] \n ")
 
         # Train for one epoch
@@ -264,22 +281,24 @@ if params.mode == 'train':
     logger.info("...... Training mode has started  .......")
     if params.wandb.log: initialize_wandb(params, experiment_name)
     # Initialize model, loss, optimizer
-    model, criteria, optimizer, multi_noise_loss, _ = get_fresh_model(params)
+    model, criteria, optimizer, multi_noise_loss, best_val_loss = get_fresh_model(params)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    epoch = 0
+    start_epoch = 0
     if params.resume:
-        experiment_dir = params.checkpoint
-        model_dir = experiment_dir + '/' + params.validation.use_model + '.pt'
-        if not os.path.exists(model_dir):
-            raise FileNotFoundError(f"Model directory {model_dir} does not exist.")
-        model, optimizer, epoch, best_val_loss = load_checkpoint(model, optimizer, model_dir) 
-        logger.info(f"Resuming training from epoch {epoch} with best validation loss {best_val_loss}.")
+        # Weights, optimizer state and the epoch counter come from last.pt of the experiment.
+        model, optimizer, start_epoch, best_val_loss = resume_training(model, optimizer, experiment_dir)
+        global_wandb_steps['epoch'] = start_epoch
+        logger.info(f"Resuming training from epoch {start_epoch} with best validation loss {best_val_loss}.")
         logger.info(f"Resuming training from checkpoint loaded at {stamp}.")
-    
-    train_losses, val_losses = pipe(scans_df, experiment_dir, params, transformations, global_wandb_steps)
+
+    training_state = {
+        'model': model, 'criteria': criteria, 'optimizer': optimizer,
+        'multi_noise_loss': multi_noise_loss, 'best_val_loss': best_val_loss, 'start_epoch': start_epoch,
+    }
+    train_losses, val_losses = pipe(scans_df, experiment_dir, params, transformations, global_wandb_steps, training_state)
     # Combine losses into a DataFrame
     loss_df = pd.DataFrame({
-        'epoch': epoch + np.arange(len(train_losses)),
+        'epoch': start_epoch + np.arange(len(train_losses)),
         'train_loss': train_losses,
         'val_loss': val_losses
     })
