@@ -1,36 +1,5 @@
 import torch
-from torch.nn import functional as F
 
-
-def dsnt_3d_separable(probs, device, dtype):
-    # spacing: (dz, dy, dx) in real physical units
-    _, _, D, H, W = probs.shape
-    # marginals
-    p_z = probs.sum(dim=(3, 4))  # [B, C, D]
-    p_y = probs.sum(dim=(2, 4))  # [B, C, H]
-    p_x = probs.sum(dim=(2, 3))  # [B, C, W]
-
-    z_coords = torch.arange(D, device=device, dtype=dtype)
-    y_coords = torch.arange(H, device=device, dtype=dtype)
-    x_coords = torch.arange(W, device=device, dtype=dtype)
-
-    x = (p_x * x_coords.view(1, 1, W)).sum(dim=-1)
-    y = (p_y * y_coords.view(1, 1, H)).sum(dim=-1)
-    z = (p_z * z_coords.view(1, 1, D)).sum(dim=-1)
-
-    coords = torch.stack([x, y, z], dim=-1)
-    return coords
-
-
-def _softmax(volume):
-    C, D, H, W = volume.shape
-    # Apply softmax over voxel domain.
-    voxels = volume.reshape(C, -1) # Reshape to voxels
-    probs = F.softmax(voxels, dim=-1).view(C, D, H, W)
-    return probs
-
-def _sigmoid(volume):
-    return F.sigmoid(volume)
 
 def expected_coords(weights):
     """
@@ -79,6 +48,25 @@ def argmax_coords(heatmaps, mean_multi_peak=True):
     return expected_coords((is_peak / n_peaks).view(B, C, D, H, W))
 
 
+def soft_coords(heatmaps):
+    """
+    Soft peak location (center of mass) of every heatmap in one vectorized step.
+
+    The logits are normalized with a softmax over all voxels of each heatmap, which matches
+    the softmax cross-entropy loss, and the expected coordinate is taken under that distribution.
+    'com' and 'dsnt' are the same quantity, so both use this function.
+
+    Args:
+        heatmaps (torch.Tensor): Logits of shape (B, C, D, H, W).
+
+    Returns:
+        torch.Tensor: Coordinates of shape (B, C, 3) in (D, H, W) index order, float32.
+    """
+    B, C, D, H, W = heatmaps.shape
+    probs = torch.softmax(heatmaps.reshape(B, C, -1).float(), dim=-1)
+    return expected_coords(probs.view(B, C, D, H, W))
+
+
 def get_peak_location(heatmap, method, **args):
     """
     Extract landmark peak locations from heatmaps.
@@ -100,33 +88,6 @@ def get_peak_location(heatmap, method, **args):
         # Works on raw logits: the sigmoid is monotonic, so it cannot change the peak.
         coords = argmax_coords(maps, mean_multi_peak=args.get('mean_multi_peak', True))
     else:
-        # Soft methods still use the per-landmark path (to be vectorized separately).
-        B, C = maps.shape[:2]
-        probs = _sigmoid(maps)
-        coords = torch.zeros((B, C, 3), dtype=torch.float32)
-        for b in range(B):
-            for c in range(C):
-                coords[b, c] = get_peak_location_single(probs[b, c], method)
+        # 'com' and 'dsnt': expected coordinate under a softmax over the voxels.
+        coords = soft_coords(maps)
     return coords if batched else coords[0]
-
-
-def get_peak_location_single(probs, method):
-    """Extract the soft peak location ('com' or 'dsnt') of a single (D, H, W) map."""
-    if method == 'com':
-        D, H, W = probs.shape
-        # Compute soft center-of-mass for smoother localization
-        grid = torch.meshgrid(torch.arange(D, device=probs.device),
-                              torch.arange(H, device=probs.device),
-                              torch.arange(W, device=probs.device), indexing='ij')
-        grid = torch.stack(grid, dim=-1).float()  # Shape (D, H, W, 3)
-        # softmax over voxel domain: do reshape softmax for stability & correctness
-        weighted = probs.unsqueeze(-1) * grid
-        # plot_3d_matrices(probs, weighted[: ,: ,: , 0], weighted[:, :, :, 1], weighted[:, :, :, 2], titles=['Probabilities', 'Weighted X', 'Weighted Y', 'Weighted Z'])
-        # Weighted sum of coordinates by probability
-        com = weighted.sum(dim=(0, 1, 2))
-        return com
-
-    if method == 'dsnt':
-        # probs = to_probability_distributions(heatmap)
-        coords = dsnt_3d_separable(probs, probs.device, probs.dtype)  # Use DSNT to get coordinates
-        return coords
