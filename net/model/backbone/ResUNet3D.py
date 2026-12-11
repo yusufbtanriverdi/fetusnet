@@ -1,7 +1,6 @@
 import torch
 from torch import nn
-
-from net.model.modules.resnet import *
+from net.model.resnet import ResDown, ResUp, Out
 
 
 class ResUNet3D(nn.Module):

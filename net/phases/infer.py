@@ -1,6 +1,8 @@
 import gc
 import os
 import random
+import warnings
+from dataclasses import dataclass
 
 import nrrd
 import numpy as np
@@ -9,258 +11,369 @@ import torch
 import wandb
 from tqdm import tqdm
 
+from dataset.utils.toolbox import get_table_template, save_landmarks
 from doc.info.template import create_template
-from net.evaluation.dMean import d_mean_mm
+from net.evaluation.aela import compute_aela, plot_aela_figure
+from net.evaluation.peak import get_peak_location
 from net.loss.losses import EucEMDLoss, SoftmaxCELoss, SSELoss
-from net.plot.curves import compute_aela, plot_aela_figure
 from net.plot.heatmaps import plot_heatmaps_slices_from_coord
-from net.postprocess.save_fscv_csv import save_fscv_csv
-from net.postprocess.where_is_landmark import get_peak_location
+
+# Sample id that is always plotted when save_figures is on (debugging aid).
+DEBUG_PLOT_NSID = 10032620
+# Probability of plotting any other visible landmark when save_figures is on.
+PLOT_PROBABILITY = 0.02
+# Run the garbage collector every this many batches.
+GC_EVERY = 50
 
 
-def compute_landmark_metrics(outputs, targets, spacings):
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+def compute_batch_loss(outputs, targets, criteria, multi_loss):
     """
-    Computes and optionally aggregates evaluation metrics.
+    Compute the total loss of one batch.
 
     Args:
         outputs (torch.Tensor): Model predictions.
-        targets (torch.Tensor): Ground truth values.
-        spacings (torch.Tensor): p values for distance calculations.
-        exp_dir (str): Experiment directory (not used in function but kept for flexibility).
-        metrics_list (list, optional): List of previously computed metrics for aggregation.
+        targets (torch.Tensor): Ground truth targets.
+        criteria (list): Loss modules, each called as criterion(outputs, targets).
+        multi_loss (callable or None): Multi-noise loss that merges the list of losses.
 
     Returns:
-        dict: Scores.
+        torch.Tensor: Scalar loss.
     """
-    # Define metric functions
-    metric_functions = {
-        "dmean": d_mean_mm,
-    }
-    # Compute metrics
-    scores = {key: func(outputs, targets, spacings) for key, func in metric_functions.items()}
-    
-    return scores
+    losses = [criterion(outputs, targets) for criterion in criteria]
+    return multi_loss(losses) if multi_loss else sum(losses)
 
 
+def compute_landmark_errors(pred_coords, target_coords, spacings, lmks, vis_t, check_vis):
+    """
+    Compute the Euclidean error in mm of every landmark of every sample in one vectorized step.
+
+    Args:
+        pred_coords (torch.Tensor): Predicted voxel coordinates, shape (B, L, 3).
+        target_coords (torch.Tensor): Ground truth voxel coordinates, shape (B, L, 3).
+        spacings (torch.Tensor): Voxel size in mm per axis, shape (3,) shared by the batch
+            or (B, 3) per sample. Anisotropy is supported.
+        lmks (list): Landmark names, length L.
+        vis_t (torch.Tensor): Visibility tensor, shape (L,) shared by the batch or (B, L),
+            1 if annotated else 0.
+        check_vis (bool): If True, non-annotated landmarks become NaN.
+
+    Returns:
+        list: One dict per sample, {"dmean_<lmk>": error in mm}, length B.
+    """
+    # Scale each axis to mm before taking the norm.
+    spacings = torch.as_tensor(spacings, dtype=pred_coords.dtype, device=pred_coords.device)
+    if spacings.dim() == 2:
+        spacings = spacings.unsqueeze(1)  # (B, 1, 3) broadcasts over landmarks.
+    errors = torch.norm((pred_coords - target_coords) * spacings, dim=-1)  # (B, L)
+    if check_vis:
+        # Mask non-annotated landmarks with NaN in a single operation.
+        errors = errors.masked_fill(~torch.as_tensor(vis_t, device=errors.device).bool(), torch.nan)
+    keys = [f"dmean_{lmk}" for lmk in lmks]
+    return [dict(zip(keys, sample_errors)) for sample_errors in errors.cpu().tolist()]
+
+
+def compute_sample_aela(output_heatmap, target_coords, distance_map, lmks, vis_t,
+                        check_vis, spacing, radii, detector, device):
+    """
+    Compute the AELA curve of every landmark of one sample.
+
+    Returns:
+        torch.Tensor: Curves of shape (L, len(radii)). Non-scored landmarks are NaN.
+    """
+    curves = torch.full((len(lmks), len(radii)), torch.nan)
+    # Landmarks to score: all of them, or only the annotated ones.
+    scored = vis_t.bool().tolist() if check_vis else [True] * len(lmks)
+    for i in range(len(lmks)):
+        if not scored[i]:
+            continue
+        curves[i] = compute_aela(
+            output_heatmap[i].unsqueeze(0), target_coords[i], distance_map[i],
+            spacing=spacing, radii=radii, save_dir=None,
+            detector=detector, show=False, device=device,
+        )
+    return curves
+
+
+def should_plot_landmark(nsid, save_figures):
+    """Decide whether to plot the loss maps of a landmark (random or debug sample)."""
+    return save_figures and (random.random() < PLOT_PROBABILITY or nsid == DEBUG_PLOT_NSID)
+
+# ---------------------------------------------------------------------------
+# Evaluation recorder (only used when eval=True)
+# ---------------------------------------------------------------------------
+@dataclass
+class SampleRecord:
+    """Everything the recorder needs to know about one sample, with the batch axis removed."""
+    nsid: object            # Sample id.
+    spacings: torch.Tensor  # (3,) voxel size in mm per axis.
+    vis_t: torch.Tensor     # (L,) 1 if annotated else 0.
+    target_coords: torch.Tensor  # (L, 3) ground truth voxel coordinates.
+    pred_coords: torch.Tensor    # (L, 3) predicted voxel coordinates.
+    row: dict               # Scores of this sample, as stored in the epoch table.
+
+
+def get_isotropic_spacing(spacings):
+    """
+    Reduce per-axis spacings to the scalar that compute_aela needs.
+
+    Args:
+        spacings (torch.Tensor or array-like): Voxel size in mm per axis, shape (3,).
+
+    Returns:
+        float: Spacing of the first axis. Warns if the voxels are anisotropic.
+    """
+    # The loader may hand over numpy arrays, so convert before using tensor methods.
+    spacings = torch.as_tensor(spacings, dtype=torch.float32)
+    if not torch.allclose(spacings, spacings[0].expand_as(spacings)):
+        warnings.warn(f"AELA assumes isotropic voxels, got spacings {spacings.tolist()}.")
+    return float(spacings[0])
+
+
+class EvalRecorder:
+    """Collects AELA curves and writes every evaluation artifact of an epoch. One sample at a time."""
+
+    def __init__(self, lmks, num_samples, experiment_dir, device, detector, check_vis, options):
+        self.lmks = lmks
+        self.device = device
+        self.detector = detector
+        self.check_vis = check_vis
+        self.radius_num = options.get('radius_num', 100)
+        self.radius_eval = options.get('radius_eval', 40)
+        self.save_targets = options.get('save_targets', False)
+        self.save_outputs = options.get('save_outputs', False)
+        self.save_figures = options.get('save_figures', False)
+        self.loss_params = options.get('loss_params')
+
+        self.output_dir = os.path.join(experiment_dir, "eval")
+        os.makedirs(self.output_dir, exist_ok=True)
+        # Ball radii in mm, the x-axis of every curve. Same grid as scripts/script_curve_fig.py.
+        self.radii = torch.linspace(1, self.radius_eval, self.radius_num)
+
+        # NaN (not zero) so skipped samples do not bias the nanmean of the curves.
+        self.curves = torch.full((len(lmks), num_samples, self.radius_num), torch.nan)
+
+        # Loss modules for the figures are built once, not per plotted landmark.
+        if self.save_figures:
+            self.sse = SSELoss(**self.loss_params)
+            self.sce = SoftmaxCELoss(**self.loss_params)
+            self.emd = EucEMDLoss(**self.loss_params)
+
+    def update(self, sample_ind, sample, outputs, targets):
+        """
+        Record and save everything needed for one sample.
+
+        Args:
+            sample_ind (int): Position of the sample in the loader, its row in the curves.
+            sample (SampleRecord): Per-sample values without the batch axis.
+            outputs (torch.Tensor): Logits of shape (1, L, D, H, W).
+            targets (torch.Tensor): Targets of shape (1, L, 2, D, H, W), heatmap and distance map.
+        """
+        self.save_landmark_files(sample)
+        self.record_aela(sample_ind, sample, outputs[0], targets[0, :, 1])
+
+        # Probability maps are used for figures and saved heatmaps.
+        probs = torch.sigmoid(outputs[0])
+        self.save_heatmaps(sample, probs, targets[0, :, 0])
+        self.plot_loss_maps(sample, probs, outputs, targets)
+
+    def save_landmark_files(self, sample):
+        """Write the predicted landmarks as table and as .fcsv for 3D Slicer."""
+        # Label rows with the predicted landmarks, in the same order as pred_coords.
+        template_table = get_table_template(lmk_list=self.lmks)
+        save_landmarks(
+            sample.pred_coords.cpu().numpy() * np.asarray(sample.spacings, dtype=float),
+            template_table,
+            os.path.join(self.output_dir, f"{sample.nsid}.csv"),
+            os.path.join(self.output_dir, f"{sample.nsid}.fcsv"),
+        )
+
+    def record_aela(self, sample_ind, sample, output_heatmap, distance_map):
+        """Compute the AELA curve of every landmark of the sample and store it."""
+        self.curves[:, sample_ind, :] = compute_sample_aela(
+            output_heatmap, sample.target_coords, distance_map, self.lmks, sample.vis_t,
+            self.check_vis, get_isotropic_spacing(sample.spacings), self.radii,
+            self.detector, self.device,
+        )
+
+    def save_heatmaps(self, sample, probs, target_heatmap):
+        """Write predicted and target heatmaps as NRRD files."""
+        if not (self.save_outputs or self.save_targets):
+            return
+        template = create_template(sample.spacings)
+        for i, lmk in enumerate(self.lmks):
+            if self.save_outputs:
+                nrrd.write(os.path.join(self.output_dir, f"{sample.nsid}_{lmk}_output.nrrd"),
+                           probs[i].cpu().numpy(), header=template)
+            if self.save_targets:
+                nrrd.write(os.path.join(self.output_dir, f"{sample.nsid}_{lmk}_target.nrrd"),
+                           target_heatmap[i].cpu().numpy(), header=template)
+
+    def plot_loss_maps(self, sample, probs, outputs, targets):
+        """Plot prediction, target and loss component maps for randomly selected landmarks."""
+        if not self.save_figures:
+            return
+        selected = [
+            i for i in range(len(self.lmks))
+            if sample.vis_t[i] > 0 and should_plot_landmark(sample.nsid, self.save_figures)
+        ]
+        if not selected:
+            return
+
+        # Loss component maps are computed once for all selected landmarks.
+        target_heatmap = targets[0, :, 0]
+        distance_map = targets[0, :, 1]
+        euc_distance = self.sse.formula(outputs, targets).squeeze(0)
+        sce_contribution = (self.sce.formula(outputs, targets) / targets[:, :, 0]).squeeze(0)
+        distance_penalty = self.emd.formula(outputs, targets).squeeze(0)
+
+        for i in selected:
+            lmk = self.lmks[i]
+            plot_heatmaps_slices_from_coord(
+                [
+                    probs[i],
+                    target_heatmap[i],
+                    distance_map[i].pow(self.loss_params['w']),
+                    euc_distance[i],
+                    sce_contribution[i],
+                    distance_penalty[i],
+                ],
+                coord_tensor=sample.target_coords[i].cpu().numpy(),
+                argmax_tensor=sample.pred_coords[i].cpu().numpy(),
+                titles=[
+                    f"{lmk} Predicted (d_mean = {sample.row[f'dmean_{lmk}']:.2f})",
+                    f"{lmk} Target",
+                    f"{lmk} Distance Matrix",
+                    f"{lmk} Squared Errors Map",
+                    f"{lmk} Softmax CE Map",
+                    f"{lmk} Distance Penalty",
+                ],
+                save_figs=True,
+                save_path=os.path.join(self.output_dir, f"{sample.nsid}_{lmk}_fig"),
+            )
+
+    def finalize(self):
+        """Average the curves over samples, then save them as CSV and PNG per landmark."""
+        for i, lmk in enumerate(self.lmks):
+            mean_curve = self.curves[i].nanmean(dim=0)
+            np.savetxt(os.path.join(self.output_dir, f"{lmk}_curve_mean.csv"), mean_curve, delimiter=",")
+            plot_aela_figure(self.radii, mean_curve,
+                             save_dir=os.path.join(self.output_dir, f"{lmk}_curve_mean.png"))
+        gc.collect()
+
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+def log_step_to_wandb(loss_value, avg_loss, dmean, wandb_steps):
+    """Log one validation step to Weights & Biases and advance the step counter."""
+    wandb.log({
+        'val/step_loss': loss_value,
+        'val/mean_loss': avg_loss,
+        'val/dmean': dmean,
+        'val/step': wandb_steps['val_loss'],
+    })
+    wandb_steps['val_loss'] += 1
+    return wandb_steps
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
 def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_wandb, detector, progress_bar,
-                 lmks, experiment_dir, check_visibility, eval, **kwargs):
+                 lmks, experiment_dir, check_vis, eval, **kwargs):
     """
-    Perform inference for one epoch with additional functionality.
+    Perform inference for one epoch, optionally with the full evaluation pipeline.
 
     Args:
         model (torch.nn.Module): The model to validate.
-        loader (DataLoader): DataLoader for validation data.
-        criteria (torch.nn.Module): Loss functions.
-        device (str or torch.device): Device to run the model on ('cpu' or 'cuda').
-        wandb_steps (dict): Dictionary to track Weights & Biases (wandb) steps.
-        use_wandb (bool, optional): Whether to log metrics to Weights & Biases. Default is False.
-        detector (str, optional): Method to detect peaks in heatmaps ('argmax', etc.). Default is 'argmax'.
-        progress_bar (bool, optional): Whether to display a progress bar. Default is True.
-        experiment_dir (str, optional): Directory to save outputs if eval=True. Default is None.         
-        lmks (list, optional): List of landmark names. Default is None.
-        eval (bool, optional): Whether to compute evaluation metrics and save outputs. Default is False.
-        
-    Returns:
-        float: Average validation loss for the epoch.
-        dict: Updated wandb_steps.
-        pd.DataFrame: DataFrame containing evaluation scores if eval=True, else empty DataFrame.
-    """
+        loader (DataLoader): DataLoader. Any batch size works, except eval=True which needs 1.
+        criteria (list): Loss modules.
+        multi_loss (callable or None): Multi-noise loss that merges the losses.
+        device (str or torch.device): Device to run the model on.
+        wandb_steps (dict): Weights & Biases step counters.
+        use_wandb (bool): Whether to log to Weights & Biases.
+        detector (str): Peak detector: 'argmax', 'com' or 'dsnt'.
+        progress_bar (bool): Whether to display a progress bar.
+        lmks (list): Landmark names.
+        experiment_dir (str): Experiment directory. Outputs go to <experiment_dir>/eval when eval=True.
+        check_vis (bool): Score only landmarks annotated in each sample.
+        eval (bool): Whether to save outputs, AELA curves and figures.
+        **kwargs: radius_num, radius_eval, save_targets, save_outputs, save_figures, loss_params.
 
-    # Set the model to evaluation mode
+    Returns:
+        float: Average loss over processed samples.
+        dict: Updated wandb_steps.
+        pd.DataFrame: One row per sample with nsid, loss, dmean and dmean_<lmk> columns.
+    """
+    # Set the model on evaluation mode
     model.eval()
 
-    # Initialize variables to track loss and outputs
+    # Initialize running loss
     running_loss = 0.0
-    avg_loss = -1
 
     # Create a progress bar for the DataLoader
     t = tqdm(loader, desc="Validating...", total=len(loader)) if progress_bar else loader
 
-    ep_scores = []  # List to store scores for each epoch    
+    n_samples = 0
+    ep_scores = []
+    recorder = None
+
     if eval:
-        radius_num = kwargs.get('radius_num', 100)
-        distance_curves = torch.zeros((len(lmks), len(t), radius_num), dtype=torch.float32)  # Initialize distance curves tensor
-        radius_eval = kwargs.get('radius_eval', 40)
-        save_targets = kwargs.get('save_targets', False)
-        save_outputs = kwargs.get('save_outputs', False)
-        show_figures = kwargs.get('show_figures', False)
-        output_dir = os.path.join(experiment_dir, "eval")
-        os.makedirs(output_dir, exist_ok=True)
-        radii = torch.linspace(1, radius_eval, radius_num)
-    # Disable gradient computation for validation
+        recorder = EvalRecorder(lmks, len(loader.dataset), experiment_dir, device, detector, check_vis, kwargs)
+
     with torch.inference_mode():
-        # Iterate over the DataLoader
-        for ind, batch in enumerate(t): 
-            if len(batch['image']['data']) != 1:
-                print(f"Skipping batch {ind} due to unexpected batch size: {len(batch)}")
-                continue
-            # Move input data and targets to the specified device
+        for ind, batch in enumerate(t):
+            # Everything below works on whole batches of size B.
             images = batch['image']['data'].to(device)
             targets = batch['target'].to(device)
-            p = batch['spacings'][0][0] # Assuming ISO p for simplicity
-            nsid = batch['name'][0]
-            visibles = batch['visibles'][0]  # Assuming batch size of 1
-            # Forward pass through the model
+            batch_size = len(images)
+            # (B, 3) voxel size in mm per axis. The loader may return numpy, so make it a tensor once.
+            spacings = torch.as_tensor(batch['spacings'], dtype=torch.float32)
+            nsids = batch['name']         # B sample ids.
+            vis_t = batch['vis_t']        # (B, L) 1 if annotated else 0.
+
+            # Forward pass and loss. The loss is a batch mean, so weight it by the batch size.
             outputs = model(images)
-            template = create_template(batch['spacings'][0])
+            loss = compute_batch_loss(outputs, targets, criteria, multi_loss)
+            loss_value = loss.item()
+            running_loss += loss_value * batch_size
+            n_samples += batch_size
+            avg_loss = running_loss / n_samples
 
-            # Compute the losses
-            losses = [criterion(outputs, targets) for criterion in criteria]
-            if multi_loss:
-                loss = multi_loss(losses)
-            else: 
-                loss = sum(losses)
-            # Update running loss and calculate average loss
-            running_loss += loss.item()
-            avg_loss = running_loss / (ind + 1)
+            # Landmark localization error in mm: one dict of scores per sample.
+            pred_coords = get_peak_location(outputs, detector).to(device)  # (B, L, 3)
+            target_coords = batch['coords'].to(device)                     # (B, L, 3)
+            landmark_scores = compute_landmark_errors(
+                pred_coords, target_coords, spacings, lmks, vis_t, check_vis
+            )
+            dmeans = [np.nanmean(list(scores.values())) for scores in landmark_scores]
+            rows = [
+                {'nsid': nsid, 'loss': loss_value, 'dmean': dmean, **scores}
+                for nsid, dmean, scores in zip(nsids, dmeans, landmark_scores)
+            ]
+            ep_scores.extend(rows)
 
-            output_heatmap = outputs[0]            # Assuming batch size of 1   
-            output_coord_tensor = get_peak_location(output_heatmap, detector).to(device)  # Ensure peak locations are computed
-            target_coord_tensor = batch['coords'][0].to(device)   # Get the voxel coordinates of the target landmark, assuming batch size of 1            
-            ################### OUTSIDE OF EVAL PIPE #########################
-            # Compute metrics for each landmark
-            landmark_scores = {}
-            for i, lmk in enumerate(lmks):
-                landmark_score = compute_landmark_metrics(
-                    output_coord_tensor[i],
-                    target_coord_tensor[i], 
-                    p
-                )
-
-                if check_visibility and lmk not in visibles:
-                    landmark_score = {k: np.nan for k in landmark_score}
-
-                landmark_scores.update({f"{k}_{lmk}": v for k, v in landmark_score.items()})
-
-            dmean =np.nanmean(list(landmark_scores.values()))
-            # Update the progress bar description with the running average loss
             if progress_bar:
                 t.set_description(f"Running Average Loss: {avg_loss:.4f}")
-            
             if use_wandb:
-                # Log step loss and mean loss to Weights & Biases (wandb)
-                wandb.log({'val/step_loss': loss.item(), 
-                           'val/mean_loss': avg_loss, 
-                           'val/dmean': dmean, 
-                           'val/step': wandb_steps['val_loss']
-                           })
-                # Increment the wandb step counter
-                wandb_steps['val_loss'] += 1 
+                wandb_steps = log_step_to_wandb(loss_value, avg_loss, float(np.nanmean(dmeans)), wandb_steps)
 
-            row = {'nsid': nsid, 'loss': loss.item(), 'dmean': dmean}
-            row.update(landmark_scores)
+            # Optional evaluation artifacts, still computed one sample at a time.
+            if recorder:
+                if batch_size != 1:
+                    raise ValueError(f"eval=True requires batch size 1, got {batch_size}.")
+                sample = SampleRecord(nsids[0], spacings[0], vis_t[0], target_coords[0],
+                                      pred_coords[0], rows[0])
+                recorder.update(ind, sample, outputs, targets)
 
-            ################### EVALUATION PIPE #########################
-            if eval:
-                target_heatmap = targets[0, :, 0] # {!} Assuming batch size of 1   
-                distance_map = targets[0, :, 1] # {!} Assuming batch size of 1   
-                save_fscv_csv(
-                        out=os.path.join(output_dir, f"{nsid}"),
-                        coords=output_coord_tensor.cpu().numpy(),
-                        selected_lmks=lmks,  
-                        spacing=p,
-                    ) 
-                for i, lmk in enumerate(lmks):
-                    ##### DEVRE DIŞI #####
-                    # heatmap_scores = compute_heatmap_metrics(output_heatmap[i], 
-                    #                                          target_heatmap[i]
-                    #                                         )
-                    # row.update({f"{lmk}_{k}": v for k, v in heatmap_scores.items()})
-                    ##### ########## ######
-                    output_heatmap_i = output_heatmap[i]
-                    # output_heatmap_i = torch.nn.functional.sigmoid(output_heatmap[i]) # {!} Assuming batch size of 1 
-                    if check_visibility:
-                        if lmk in visibles:
-                            # Extract the landmark coordinates for the current landmark
-                            scores_v3_distances = compute_aela(output_heatmap_i.unsqueeze(0), target_coord_tensor[i], distance_map[i],
-                                                                                spacing=p, 
-                                                                                radii=radii,
-                                                                                save_dir=None,
-                                                                                detector=detector,
-                                                                                show=False,
-                                                                                device=device
-                                                                                )
-                        else:  
-                            # Set to NaN values.
-                            scores_v3_distances = torch.full((radius_num,), torch.nan)  # Placeholder value (currently set to `torch.nan`).
-                    else:
-                        # Extract the landmark coordinates for the current landmark
-                        scores_v3_distances = compute_aela(output_heatmap_i.unsqueeze(0), target_coord_tensor[i], distance_map[i],
-                                                                            spacing=p, 
-                                                                            radii=radii,
-                                                                            save_dir=None,
-                                                                            detector=detector,
-                                                                            show=False,
-                                                                            device=device
-                                                                            )     
-                    distance_curves[i, ind, :] = scores_v3_distances  # Store the distance curves for each landmark and batch index
-                    
-                    ### COMPUTE LOSS CURVES ###
-                    output_heatmap_i = torch.nn.functional.sigmoid(output_heatmap[i]) # {!} Assuming batch size of 1 
-                    if show_figures and lmk in visibles and (random.random() < 0.02 or batch['name'][0]==10032620):
-                        print(batch['name'][0])
-                        loss_params = kwargs['loss_params']
-                        sse = SSELoss(**loss_params)
-                        sce = SoftmaxCELoss(**loss_params)
-                        emd = EucEMDLoss(**loss_params)
-                        euc_distance = sse.formula(outputs, targets).squeeze(0)
-                        sce_contribution = (sce.formula(outputs, targets) / targets[:, :, 0]).squeeze(0)
-                        distance_penalty = emd.formula(outputs, targets).squeeze(0)
-                        ##### DEVRE DIŞI ######
-                        # _ = plot_histograms_and_stats(output_heatmap_i, target_heatmap[i][0])
-                        # plot_3d_matrices(output_heatmap_i, target_heatmap[i][0])
-                        ##### ########## ######
-                        score = row[f'dmean_{lmk}']
-                        plot_heatmaps_slices_from_coord([
-                            output_heatmap_i, 
-                            target_heatmap[i],
-                            distance_map[i].pow(loss_params['w']),
-                            euc_distance[i],
-                            sce_contribution[i],
-                            distance_penalty[i],
-                            ], 
-                            coord_tensor=target_coord_tensor[i].cpu().numpy(), 
-                            argmax_tensor=output_coord_tensor[i].cpu().numpy(),
-                            titles=[f"{lmk} Predicted (d_mean = {score:.2f})", 
-                                    f"{lmk} Target",
-                                    f"{lmk} Distance Matrix",
-                                    f"{lmk} Squared Errors Map",
-                                    f"{lmk} Softmax CE Map",
-                                    f"{lmk} Distance Penalty",
-                                    ],
-                            save_figs=True,
-                            save_path = os.path.join(output_dir, f"{nsid}_{lmk}_fig")
-                        )
-
-                    # Save the predicted output as an NRRD file in the subdirectory
-                    if save_outputs:
-                        nrrd.write(
-                            os.path.join(output_dir, f"{nsid}_{lmk}_output.nrrd"),
-                            output_heatmap_i.cpu().numpy(),
-                            header=template
-                        )
-                    
-                    if save_targets:   
-                        nrrd.write(
-                            os.path.join(output_dir, f"{nsid}_{lmk}_target.nrrd"),
-                            target_heatmap[i].cpu().numpy(),
-                            header=template
-                        )
-            ep_scores.append(row)
-            if ind % 50:
+            if ind % GC_EVERY == 0:
                 gc.collect()
-            # break      # {!} For debugging, remove this line in production 
-    if eval:
-        for i, lmk in enumerate(lmks):
-            # Save the ep_scores_curve as CSV, including lmk info in the filename
-            curve_csv_path = os.path.join(output_dir, f"{lmk}_curve_mean.csv") 
-            np.savetxt(curve_csv_path, distance_curves[i].nanmean(dim=0), delimiter=",")
-            plot_aela_figure(torch.linspace(0, radius_eval, radius_num), distance_curves[i].nanmean(dim=0), save_dir=os.path.join(output_dir, f"{lmk}_curve_mean.png") )
-            gc.collect()
-        
-        
-    # Return the average loss, computed metrics, and updated wandb_steps
-    avg_loss = running_loss / len(loader) 
-    # Save ep_scores to a CSV file in the experiment directory and also save the mean scores across all samples.
-    ep_scores = pd.DataFrame.from_records(ep_scores)
-    return avg_loss, wandb_steps, ep_scores
+
+    if recorder:
+        recorder.finalize()
+
+    avg_loss = running_loss / max(n_samples, 1)
+    return avg_loss, wandb_steps, pd.DataFrame.from_records(ep_scores)

@@ -11,7 +11,6 @@ script_weeks: "Create the gestational age histogram figure."
 script_spatial_prior: "Compute the spatial prior of landmark coordinates (CSV, PNG, 3D HTML)."
 script_mean_template: "Compute the mean landmark template (CSV, PNG)."
 test_loaders: "Iterate over train, validation, and test loaders as a sanity check."
-test_pipe: "Dry run of the full pipeline for debugging."
 interactive_plot: "Open an interactive 3D scene with the ground truth and predicted landmarks."
 interactive_game: "Open the interactive 3D game mode for landmark placement."
 
@@ -68,17 +67,17 @@ training:
   num_fts: "Number of base feature channels of the backbone."
 
 validation:
-  batch_size: "Validation and test batch size."
-  check_visibility: "Skip landmarks that are not annotated in a scan when scoring."
+  batch_size: "Validation batch size during training. Test and evaluation always use batch size 1."
+  check_vis: "Skip landmarks that are not annotated in a scan when scoring."
   filter_3dFetusTest: "Restrict evaluation to the 3D fetus test subset."
   use_model: "Checkpoint used for evaluation: best or last."
   detector: "Landmark extraction method from heatmaps: argmax, com, or dsnt."
-  radius_eval: "Maximum radius in mm for the expected local accuracy curve."
-  radius_num: "Number of radii sampled for the expected local accuracy curve."
+  radius_eval: "Maximum ball radius in mm for the expected local accuracy curve."
+  radius_num: "Number of ball radii sampled for the expected local accuracy curve."
   save_outputs: "Save predicted heatmaps to the experiment directory."
   save_targets: "Save target heatmaps to the experiment directory."
   progress_bar: "Show a tqdm progress bar during evaluation."
-  show_figures: "Display evaluation figures."
+  save_figures: "Display evaluation figures."
 
 gh:
   alpha: "Spread of the Gaussian heatmap around each landmark."

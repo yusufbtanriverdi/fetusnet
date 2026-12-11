@@ -1,4 +1,6 @@
 
+import os
+
 import torch
 
 
@@ -53,4 +55,37 @@ def load_checkpoint(model, optimizer, checkpoint_path):
     return model, optimizer, epoch, val_loss
 
 
+def read_checkpoint_val_loss(checkpoint_path):
+    """
+    Read only the validation loss stored in a checkpoint, without touching any model.
 
+    Args:
+        checkpoint_path (str): File path of the checkpoint.
+
+    Returns:
+        float: Validation loss saved with the checkpoint.
+    """
+    return torch.load(checkpoint_path)['val_loss']
+
+
+def resume_training(model, optimizer, experiment_dir):
+    """
+    Restore model and optimizer from last.pt, and the best validation loss from best.pt.
+
+    Args:
+        model (torch.nn.Module): Freshly built model, receives the saved weights.
+        optimizer (torch.optim.Optimizer): Freshly built optimizer, receives the saved state.
+        experiment_dir (str): Directory of the experiment to resume.
+
+    Returns:
+        tuple: Model, optimizer, first epoch still to train (zero-based) and best validation loss.
+    """
+    last_path = os.path.join(experiment_dir, 'last.pt')
+    best_path = os.path.join(experiment_dir, 'best.pt')
+    if not os.path.exists(last_path):
+        raise FileNotFoundError(f"Cannot resume, {last_path} does not exist.")
+
+    model, optimizer, last_epoch, last_val_loss = load_checkpoint(model, optimizer, last_path)
+    # The best loss is not the last one, fall back to the last one if best.pt was never written.
+    best_val_loss = read_checkpoint_val_loss(best_path) if os.path.exists(best_path) else last_val_loss
+    return model, optimizer, last_epoch + 1, best_val_loss

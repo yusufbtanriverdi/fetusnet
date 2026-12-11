@@ -14,12 +14,16 @@ import yaml
 
 from config.parser import setup_config
 from config.wandb import initialize_wandb
-from dataset.MyDataset import get_test_dl, get_train_val_dl
+from dataset.MyDataset import get_eval_dl, get_test_dl, get_train_val_dl
 from dataset.preprocess import preprocess_loop
 from dataset.statistics.prepare import prepare
 from dataset.statistics.split import crossfold_split
 from logger_setup import setup_logger
-from net.model.utility.checkpoints import load_checkpoint, save_checkpoint
+from net.model.utility.checkpoints import (
+    load_checkpoint,
+    resume_training,
+    save_checkpoint,
+)
 from net.model.utility.get_fresh_model import get_fresh_model
 from net.phases.infer import infer_one_ep
 from net.phases.train import train_one_ep
@@ -30,20 +34,37 @@ from scripts.script_mean_template import plot_mean_volume
 from scripts.script_spatial_prior import plot_spatial_prior
 from scripts.script_weeks_fig import create_weeks_plot
 from utils import (
+    check_lmks_match_checkpoint,
     create_experiment_id,
     log_epoch_to_wandb,
     namespace_to_dict,
+    save_test_scores,
     test_loaders,
     update_dataframe,
 )
 
 
-def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps, validate=True):
+def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps, training_state, validate=True):
+    """
+    Train and validate from training_state, which is fresh or restored from a checkpoint.
+
+    Args:
+        training_state (dict): model, criteria, optimizer, multi_noise_loss, best_val_loss, start_epoch.
+
+    Returns:
+        tuple: Train and validation losses of the epochs trained in this call.
+    """
     train_dl, val_dl = get_train_val_dl(dataframe, params, transformations=transformations)
-    if len(val_dl) == 0: val_dl = get_test_dl(dataframe, params, transformations=transformations)
+    # Without a validation subset, validate on the test subset.
+    if val_dl is None: val_dl = get_test_dl(dataframe, params, transformations=transformations)
+    if val_dl is None: raise ValueError("Neither a validation nor a test subset was found.")
     logger.info(f"Training - validation subset sizes: {len(train_dl.dataset), len(val_dl.dataset)}")
-    # Initialize model, loss, optimizer
-    model, criteria, optimizer, multi_noise_loss, best_val_loss = get_fresh_model(params)
+    model, criteria, optimizer, multi_noise_loss, best_val_loss, start_epoch = (
+        training_state[key] for key in
+        ['model', 'criteria', 'optimizer', 'multi_noise_loss', 'best_val_loss', 'start_epoch']
+    )
+    if start_epoch >= params.training.epochs:
+        raise ValueError(f"Nothing to train, resuming at epoch {start_epoch} of {params.training.epochs}.")
     logger.info(optimizer)
     for criterion in criteria:
         logger.info(criterion)
@@ -52,7 +73,7 @@ def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps,
     val_losses = []
     val_loss = torch.inf
     # Epoch training loop
-    for epoch in range(params.training.epochs):
+    for epoch in range(start_epoch, params.training.epochs):
         logger.info(f" \n[Epoch {epoch + 1}/{params.training.epochs}] \n ")
 
         # Train for one epoch
@@ -77,7 +98,7 @@ def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps,
                 params.device,
                 global_wandb_steps, 
                 params.wandb.log,
-                lmks = params.target.lmks,
+                lmks = params.lmks,
                 experiment_dir=experiment_dir,
                 eval=False, 
                 **namespace_to_dict(params.validation)
@@ -130,6 +151,8 @@ torch.backends.cudnn.benchmark = params.repro.benchmark  # Disable auto-tuning (
 params_as_dict = namespace_to_dict(params)  # or: params.__dict__ if vars() doesn't work
 if params.mode in ['test', 'interactive_plot', 'interactive_game'] or params.resume:
     experiment_dir = params.checkpoint
+    # Channel i of the model is landmark i of training, so the order must match.
+    check_lmks_match_checkpoint(params.lmks, experiment_dir)
 else:
     experiment_dir, experiment_name = create_experiment_id(params.prefix)
     # Write to JSON
@@ -211,7 +234,8 @@ if params.mode == 'preprocess':
     
 logger.info(f"Main dataframe path: {main_dataframe_path}")
 logger.info(f"Total number of input in  dataframe: {len(scans_df)}")
-logger.info(f"Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
+if 'set' in scans_df.keys():
+    logger.info(f"Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
 
 if params.mode == 'script_weeks':
     logger.info("Running script_weeks_fig.py")
@@ -236,7 +260,8 @@ if params.mode == 'test_loaders':
 logger.info(f"I am cleaning the dataframe from non-existing files and nonfrontal cases... {len(scans_df)}")
 scans_df = update_dataframe(scans_df, params)
 logger.info(f"After cleaning, total number of input in dataframe: {len(scans_df)}")
-logger.info(f"!__[U]__! Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
+if 'set' in scans_df.keys():
+    logger.info(f"!__[U]__! Training - validation - test subset sizes: {len(scans_df[scans_df['set'] == 0]), len(scans_df[scans_df['set'] == 1]), len(scans_df[scans_df['set'] == 2])}")
 
 if params.mode in ['script_generate', 'interactive_plot', 'interactive_game']:
     logger.info("Running one of the interactive modes...")
@@ -258,22 +283,24 @@ if params.mode == 'train':
     logger.info("...... Training mode has started  .......")
     if params.wandb.log: initialize_wandb(params, experiment_name)
     # Initialize model, loss, optimizer
-    model, criteria, optimizer, multi_noise_loss, _ = get_fresh_model(params)
+    model, criteria, optimizer, multi_noise_loss, best_val_loss = get_fresh_model(params)
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    epoch = 0
+    start_epoch = 0
     if params.resume:
-        experiment_dir = params.checkpoint
-        model_dir = experiment_dir + '/' + params.validation.use_model + '.pt'
-        if not os.path.exists(model_dir):
-            raise FileNotFoundError(f"Model directory {model_dir} does not exist.")
-        model, optimizer, epoch, best_val_loss = load_checkpoint(model, optimizer, model_dir) 
-        logger.info(f"Resuming training from epoch {epoch} with best validation loss {best_val_loss}.")
+        # Weights, optimizer state and the epoch counter come from last.pt of the experiment.
+        model, optimizer, start_epoch, best_val_loss = resume_training(model, optimizer, experiment_dir)
+        global_wandb_steps['epoch'] = start_epoch
+        logger.info(f"Resuming training from epoch {start_epoch} with best validation loss {best_val_loss}.")
         logger.info(f"Resuming training from checkpoint loaded at {stamp}.")
-    
-    train_losses, val_losses = pipe(scans_df, experiment_dir, params, transformations, global_wandb_steps)
+
+    training_state = {
+        'model': model, 'criteria': criteria, 'optimizer': optimizer,
+        'multi_noise_loss': multi_noise_loss, 'best_val_loss': best_val_loss, 'start_epoch': start_epoch,
+    }
+    train_losses, val_losses = pipe(scans_df, experiment_dir, params, transformations, global_wandb_steps, training_state)
     # Combine losses into a DataFrame
     loss_df = pd.DataFrame({
-        'epoch': epoch + np.arange(len(train_losses)),
+        'epoch': start_epoch + np.arange(len(train_losses)),
         'train_loss': train_losses,
         'val_loss': val_losses
     })
@@ -287,20 +314,19 @@ if params.mode == 'train':
     model, optimizer, epoch, best_val_loss = load_checkpoint(model, optimizer, model_dir) 
     logger.info(f"\n--- Testing {params.validation.use_model} model from {model_dir} --- \n")
         
-    test_dl = get_test_dl(scans_df, params, transformations=transformations)
-    if len(test_dl) == 0: _, test_dl = get_train_val_dl(scans_df, params, transformations=transformations)
+    test_dl = get_eval_dl(scans_df, params, transformations=transformations)
     eval_dict = namespace_to_dict(params.validation)
     loss_dict = namespace_to_dict(params.loss)
     eval_dict['loss_params'] = loss_dict
     test_loss, global_wandb_steps, test_scores  = infer_one_ep(
                 model, 
-                val_dl, 
+                test_dl, 
                 criteria, 
                 multi_noise_loss if params.training.mnl else None,
                 params.device,
                 global_wandb_steps, 
                 params.wandb.log,
-                lmks = params.target.lmks,
+                lmks = params.lmks,
                 experiment_dir=experiment_dir,
                 eval=False, 
                 **eval_dict
@@ -308,19 +334,7 @@ if params.mode == 'train':
     
     logger.info(f"Test loss: {test_loss}")
     logger.info(f"Test scores: \n {test_scores.drop(['nsid'], axis=1).mean()}")
-    counter = 1
-    save_scores = os.path.join(experiment_dir, "test_scores.csv")
-    while os.path.exists(save_scores):
-        save_scores = os.path.join(experiment_dir, f"test_scores_{counter}.csv")
-        counter += 1
-    test_scores.to_csv(save_scores, index=False)
-
-    counter = 1
-    save_mean_scores =os.path.join(experiment_dir, "test_scores_mean.csv")
-    while os.path.exists(save_mean_scores):
-        save_mean_scores = os.path.join(experiment_dir, f"test_scores_mean_{counter}.csv")
-        counter += 1
-    test_scores.drop(['nsid'], axis=1).mean().to_csv(save_mean_scores)
+    save_test_scores(test_scores, experiment_dir)
 
     if params.wandb.log: wandb.finish()
 
@@ -328,20 +342,19 @@ if params.mode == 'script_spatial_prior':
     logger.info("Running script_spatial_prior.py")
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if params.script.spatial_prior.validation:
-        shape_dl = get_test_dl(scans_df, params, transformations=transformations)
-        if len(shape_dl) == 0: _, shape_dl = get_train_val_dl(scans_df, params, transformations=transformations)
+        shape_dl = get_eval_dl(scans_df, params, transformations=transformations)
     else:
         shape_dl, _ = get_train_val_dl(scans_df, params, transformations=transformations)
     plot_spatial_prior(shape_dl, 
                     device=params.device, 
-                    lmks=params.target.lmks, 
+                    lmks=params.lmks, 
                     output_dir=params.script.save_dir,
                     temp_dir=params.script.temp_dir,
                     df_name=params.script.spatial_prior.df_name,
                     fig_name=params.script.spatial_prior.fig_name,
                     html_name=params.script.spatial_prior.html_name,
                     progress_bar=params.script.spatial_prior.progress_bar,
-                    check_visibility=params.validation.check_visibility,
+                    check_vis=params.validation.check_vis,
                     recompute=params.script.spatial_prior.recompute,
                     exp_dir=params.script.spatial_prior.exp_dir
                     )
@@ -350,8 +363,7 @@ if params.mode == 'script_mean_template':
     logger.info("Running script_mean_template.py")
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if params.script.mean_template.validation:
-        shape_dl = get_test_dl(scans_df, params, transformations=transformations)
-        if len(shape_dl) == 0: _, shape_dl = get_train_val_dl(scans_df, params, transformations=transformations)
+        shape_dl = get_eval_dl(scans_df, params, transformations=transformations)
     else:
         shape_dl, _ = get_train_val_dl(scans_df, params, transformations=transformations)
     plot_mean_volume(shape_dl, 
@@ -382,17 +394,16 @@ if params.mode == 'test':
     scans_df.loc[scans_df['npid'].isin(params.test_patients), "set"] = 2
     # Filter test patients of 3dfetus first
     if params.validation.filter_3dFetusTest: 
-        scans_df = scans_df[scans_df["TEST_LIST_GA"] == 1]
+        scans_df = scans_df[scans_df["test_3DFetus"]]
+        scans_df['set'] = 2
+        print(scans_df)
         logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(scans_df)} \n Check the the number of remaining test samples in the next lines.")
-    # Filter test patients first
+    # Filter test patients first, then fall back to the entire test subset, then to the val subset.
     test_dl = get_test_dl(scans_df.loc[scans_df['npid'].isin(params.test_patients)], params, transformations=transformations)
-    logger.info(f"!__[U]__! Test subset size: {len(test_dl)}")
-    if len(test_dl) == 0: 
-        test_dl = get_test_dl(scans_df, params, transformations)
-        logger.info(f"!__[U]__! Couldn't find test patients, switch to entire test subset. Subset size: {len(test_dl)}")
-        if len(test_dl) == 0:         
-                _, test_dl = get_train_val_dl(scans_df, params, transformations=transformations)
-                logger.info(f"!__[U]__! Switched to val subset. Subset size: {len(test_dl)}")
+    if test_dl is None:
+        logger.info("!__[U]__! Couldn't find test patients, switch to entire test subset.")
+        test_dl = get_eval_dl(scans_df, params, transformations=transformations)
+    logger.info(f"!__[U]__! Test subset size: {len(test_dl.dataset)}")
 
     eval_dict = namespace_to_dict(params.validation)
     loss_dict = namespace_to_dict(params.loss)
@@ -405,7 +416,7 @@ if params.mode == 'test':
                 params.device,
                 global_wandb_steps, 
                 params.wandb.log,
-                lmks = params.target.lmks,
+                lmks = params.lmks,
                 experiment_dir=experiment_dir,
                 eval=True, 
                 **eval_dict
@@ -413,12 +424,4 @@ if params.mode == 'test':
     
     logger.info(f"Test loss: {test_loss}")
     logger.info(f"Test scores: \n {test_scores.drop(['nsid'], axis=1).mean()}")
-    save_scores = os.path.join(experiment_dir, "test_scores.csv")
-    while os.path.exists(save_scores):
-        save_scores = os.path.join(experiment_dir, f"test_scores_{stamp}.csv")
-    test_scores.to_csv(save_scores, index=False)
-
-    save_mean_scores =os.path.join(experiment_dir, "test_scores_mean.csv")
-    while os.path.exists(save_mean_scores):
-        save_mean_scores = os.path.join(experiment_dir, f"test_scores_mean_{stamp}.csv")
-    test_scores.drop(['nsid'], axis=1).mean().to_csv(save_mean_scores)
+    save_test_scores(test_scores, experiment_dir)
