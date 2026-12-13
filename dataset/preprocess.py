@@ -255,8 +255,7 @@ def GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_c
         volume, landmarks_pix, cons = pad_volume(volume, landmarks_pix, desired_size) 
         if not cons:
             return ct
-    
-    volume = volume.cpu().numpy().astype(np.float32)
+        volume = volume.cpu().numpy().astype(np.float32)
     # PyTorch transformation accepts ZYX.
     volume = np.transpose(volume, (2, 1, 0))
     volume, landmarks_pix, ct = standardize_with_gt(plane_metadata, sample_name, volume, spacing, landmarks_pix, ct)
