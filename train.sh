@@ -1,9 +1,9 @@
 python fetusnet.py \
   --mode=train \
   --ds.sys="/media/yusuf/HDD 4TB/" \
-  --ds.root="DATA_3DFetus_128postpro_fil/" \
+  --ds.root="DATA_gtAffine_PIPPIrepro/" \
   --ds.dataframe="sinfo_3DFetus" \
   --device="cuda" \
-  --validation.detector="com" \
+  --validation.detector="argmax" \
   --validation.batch_size=2 \
-  --use_wandb
+  --wandb.log=true \

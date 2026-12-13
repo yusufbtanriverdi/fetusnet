@@ -19,7 +19,7 @@ from net.loss.losses import EucEMDLoss, SoftmaxCELoss, SSELoss
 from net.plot.heatmaps import plot_heatmaps_slices_from_coord
 
 # Sample id that is always plotted when save_figures is on (debugging aid).
-DEBUG_PLOT_NSID = 10032620
+DEBUG_PLOT_NSID = 10072606
 # Probability of plotting any other visible landmark when save_figures is on.
 PLOT_PROBABILITY = 0.02
 # Run the garbage collector every this many batches.
@@ -357,7 +357,7 @@ def infer_one_ep(model, loader, criteria, multi_loss, device, wandb_steps, use_w
             ep_scores.extend(rows)
 
             if progress_bar:
-                t.set_description(f"Running Average Loss: {avg_loss:.4f}")
+                t.set_description(f"Running Average d-mean: {float(np.nanmean(dmeans)):.4f}")
             if use_wandb:
                 wandb_steps = log_step_to_wandb(loss_value, avg_loss, float(np.nanmean(dmeans)), wandb_steps)
 

@@ -234,9 +234,9 @@ def fix_size(volume, spacing, landmarks_mm, landmarks_table, save_im_path, save_
     )
     return ct+1
 
-def resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample_name,
-                      desired_size, index_order, desired_spacing=None
-                      ):
+def GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample_name,
+             desired_size, index_order, desired_spacing=None, downsample=None                      
+             ):
 
     if desired_spacing is None:  desired_spacing = [1.0, 1.0, 1.0]        
 
@@ -244,9 +244,19 @@ def resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_pat
         filenames = f.read().splitlines()
     plane_metadata = json.loads(filenames[0])
 
-    volume, spacing = resample_volume(volume, spacing, desired_size, desired_spacing)
-    landmarks_pix = landmarks_mm / spacing
-    template = create_template(spacing)
+    if downsample is None:
+        volume, spacing = resample_volume(volume, spacing, desired_size, desired_spacing)
+        landmarks_pix = landmarks_mm / spacing
+        template = create_template(spacing)
+    else: 
+        volume, spacing = downsample_volume(volume, spacing, downsample)
+        landmarks_pix = landmarks_mm / spacing
+        template = create_template(spacing)
+        volume, landmarks_pix, cons = pad_volume(volume, landmarks_pix, desired_size) 
+        if not cons:
+            return ct
+    
+    volume = volume.cpu().numpy().astype(np.float32)
     # PyTorch transformation accepts ZYX.
     volume = np.transpose(volume, (2, 1, 0))
     volume, landmarks_pix, ct = standardize_with_gt(plane_metadata, sample_name, volume, spacing, landmarks_pix, ct)
@@ -269,8 +279,8 @@ def resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_pat
 def preprocess_loop(df, index_order, sup_save_dir, filter_size, filter_mode, downsampling, desired_size, seed_val, test_it, int_rad, checkpoint_path, device,
                     mode='do_nothing', filter=True):
     print(mode)
-    if not mode in ['do_nothing', '3DFetus128', 'resizeFix', 'gtAffine']:
-        raise ValueError("Prepro mode should be one of the following: 'do_nothing', '3DFetus', 'resizeFix', 'gtAffine'.")
+    if not mode in ['do_nothing', '3DFetus128', 'resizeFix', 'resample_gtAffine', ]: # 'pad_gtAffine' 
+        raise ValueError("Prepro mode should be one of the following: 'do_nothing', '3DFetus', 'resizeFix', 'resample_gtAffine'.") # 'pad_gtAffine' Out of service 
     # test_loaders(train_dl)
     landmarks_dir = os.path.join(sup_save_dir, "landmarks")
     volumes_dir = os.path.join(sup_save_dir, "volumes")
@@ -327,9 +337,14 @@ def preprocess_loop(df, index_order, sup_save_dir, filter_size, filter_mode, dow
         elif mode == 'resizeFix':
             ct = fix_size(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, 
                 desired_size=np.array(desired_size)/2, index_order=index_order, downsample=downsampling*2)
-        elif mode == 'gtAffine':
-            ct = resample_GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample["osid"],
+        elif mode == 'resample_gtAffine': # PIPPI
+            ct = GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample["osid"],
                 desired_size=desired_size, index_order=index_order)        
-        t.set_description(f"Images processed ==> {ct}/{i+1} in {datetime.datetime.now()-curr} s. Average computing: {(datetime.datetime.now()-curr)/ct} ")
+        # else:
+        #     ct = GTaffine(volume, spacing, landmarks_mm, template_table, save_im_path, save_csv_path, save_lmk_path, ct, sample["osid"],
+        #         desired_size=desired_size, index_order=index_order, downsample=downsampling)        
+
+        if ct != 0:
+            t.set_description(f"Images processed ==> {ct}/{i+1} in {datetime.datetime.now()-curr} s. Average computing: {(datetime.datetime.now()-curr)/ct} ")
 
     return ct
