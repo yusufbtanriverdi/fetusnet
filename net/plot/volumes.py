@@ -63,8 +63,8 @@ def plot_3d(df, experiment_dir, params):
     row = df.iloc[0] # for now
 
     nsid = row["nsid"]
-    if params.target.lmks[0] in row['lmks_array']:
-        lmk = params.target.lmks[0]
+    if params.lmks[0] in row['lmks_array']:
+        lmk = params.lmks[0]
     else:
         lmk = row["lmks_array"][0] # visibles? then loop 
     
@@ -158,8 +158,8 @@ def start_game_3d(df, experiment_dir, params):
     row = df.iloc[0] # for now
 
     nsid = row["nsid"]
-    if params.target.lmks[0] in row['lmks_array']:
-        lmk = params.target.lmks[0]
+    if params.lmks[0] in row['lmks_array']:
+        lmk = params.lmks[0]
     else:
         lmk = row["lmks_array"][0] # visibles? then loop 
     
@@ -305,8 +305,8 @@ def start_game_3d_local(df, experiment_dir, params):
     row = df.iloc[0] # for now
 
     nsid = row["nsid"]
-    if params.target.lmks[0] in row['lmks_array']:
-        lmk = params.target.lmks[0]
+    if params.lmks[0] in row['lmks_array']:
+        lmk = params.lmks[0]
     else:
         lmk = row["lmks_array"][0] # visibles? then loop 
     

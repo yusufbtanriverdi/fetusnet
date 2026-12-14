@@ -8,6 +8,10 @@ import torch
 import torchio as tio
 from torch.utils.data import Dataset
 
+# The test loader always yields one sample at a time (eval=True needs it).
+TEST_BATCH_SIZE = 1
+
+
 def extract_image(filename, index_order='F'):
     """Extract the image into a 3D numpy array [x, y, z] or [z, y, x]. 
     Args:
@@ -209,7 +213,7 @@ class MyDataset(Dataset):
 
         return subject
 
-def get_train_val_dl(splitted_dataframe, params, transformations):
+def get_train_val_dl(splitted_dataframe, params, transformations, val_batch_size=None):
     """
     Create training and validation DataLoaders from a pre-split dataframe.
 
@@ -229,16 +233,21 @@ def get_train_val_dl(splitted_dataframe, params, transformations):
             - alpha (float): Parameter passed to dataset.
             - eps (float): Parameter passed to dataset.
             - lmks (Any): Landmark information used in data loading.
-            - batch_size_train (int): Batch size for training DataLoader.
-            - batch_size_val (int): Batch size for validation DataLoader.
-            - num_workers (int): Number of subprocesses used for data loading.
+            - training.batch_size (int): Batch size for training DataLoader.
+            - validation.batch_size (int): Batch size for validation DataLoader.
+            - training.num_workers (int): Number of subprocesses used for data loading.
         transformations (Callable): A set of data transformations to apply to each sample.
+        val_batch_size (int, optional): Overrides validation.batch_size. Use TEST_BATCH_SIZE
+            when the validation set stands in for a missing test set.
 
     Returns:
         tuple:
             - train_dl (tio.SubjectsLoader): DataLoader for training data.
             - val_dl (tio.SubjectsLoader): DataLoader for validation data.
     """
+
+    if val_batch_size is None:
+        val_batch_size = params.validation.batch_size
 
     g_cpu = torch.Generator()  # Create a generator for CUDA
     g_cpu.manual_seed(params.repro.generator_seed)  # Set the seed for reproducibility
@@ -248,7 +257,7 @@ def get_train_val_dl(splitted_dataframe, params, transformations):
         splitted_dataframe[splitted_dataframe['set'] == 0].reset_index(drop=True), # Subset for training
         params.ds.sys + params.ds.root,                     # Root directory
         (params.gh.alpha, params.gh.eps, params.gh.clip, params.gh.mask),                  # Additional parameters
-        params.target.lmks,                                          # Landmark information
+        params.lmks,                                          # Landmark information
         params.ds.index_order,
         transformations,                              # Preprocessing transformations
 
@@ -257,7 +266,7 @@ def get_train_val_dl(splitted_dataframe, params, transformations):
         splitted_dataframe[splitted_dataframe['set'] == 1].reset_index(drop=True),   # Subset for validation
         params.ds.sys + params.ds.root,                     # Root directory
         (params.gh.alpha, params.gh.eps, params.gh.clip, params.gh.mask),                  # Additional parameters
-        params.target.lmks,                                          # Landmark information        
+        params.lmks,                                          # Landmark information        
         params.ds.index_order,
         transformations,                              # Preprocessing transformations
     )
@@ -278,7 +287,7 @@ def get_train_val_dl(splitted_dataframe, params, transformations):
     if len(val_ds) != 0:
         val_dl = tio.SubjectsLoader(
             dataset=val_ds,
-            batch_size=params.validation.batch_size,   # Batch size for validation
+            batch_size=val_batch_size,          # Batch size for validation
             shuffle=False,                      # Do not shuffle validation data
             num_workers=0      # Number of worker threads
         )
@@ -306,7 +315,6 @@ def get_test_dl(splitted_dataframe, params, transformations):
             - alpha (float): Hyperparameter passed to the dataset.
             - eps (float): Another dataset hyperparameter.
             - lmks (list): List of landmark names.
-            - batch_size_test (int): Batch size for the test DataLoader.
             - num_workers (int): Number of worker threads for data loading.
         transformations (Callable): Transformations to apply to each sample (e.g., augmentation, normalization).
 
@@ -319,7 +327,7 @@ def get_test_dl(splitted_dataframe, params, transformations):
         splitted_dataframe[splitted_dataframe['set'] == 2].reset_index(drop=True), # Subset for test
         params.ds.sys + params.ds.root,                    # Root directory
         (params.gh.alpha, params.gh.eps, params.gh.clip, params.gh.mask),                  # Additional parameters
-        params.target.lmks,                                        # Landmark information
+        params.lmks,                                        # Landmark information
         params.ds.index_order,
         transformations,                             # Preprocessing transformations
 
@@ -329,12 +337,37 @@ def get_test_dl(splitted_dataframe, params, transformations):
     if len(test_ds) != 0:
         test_dl = tio.SubjectsLoader(
             dataset=test_ds,
-            batch_size=params.validation.batch_size,  # Batch size for testing
+            batch_size=TEST_BATCH_SIZE,         # Always one sample at a time
             shuffle=False,                      # Do not shuffle test data
             num_workers=1,      # Number of worker threads
         )
     else:
-        warnings.warn("No validation dataset found. Please be aware. Returning none.")
+        warnings.warn("No test dataset found. Please be aware. Returning none.")
         test_dl = None
 
     return test_dl
+
+
+def get_eval_dl(splitted_dataframe, params, transformations):
+    """
+    Create a batch size 1 DataLoader for evaluation, falling back to the validation set.
+
+    Args:
+        splitted_dataframe (pd.DataFrame): Dataframe with a 'set' column (0 train, 1 val, 2 test).
+        params (Namespace): Configuration object.
+        transformations (Callable): Transformations to apply to each sample.
+
+    Returns:
+        torch.utils.data.DataLoader: Test loader, or validation loader if the test set is empty.
+
+    Raises:
+        ValueError: If both the test and the validation sets are empty.
+    """
+    test_dl = get_test_dl(splitted_dataframe, params, transformations)
+    if test_dl is not None:
+        return test_dl
+    _, val_dl = get_train_val_dl(splitted_dataframe, params, transformations, val_batch_size=TEST_BATCH_SIZE)
+    if val_dl is None:
+        raise ValueError("Neither a test nor a validation subset was found in the dataframe.")
+    warnings.warn("No test subset found, the validation subset is used for evaluation.")
+    return val_dl
