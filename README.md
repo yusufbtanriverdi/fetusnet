@@ -1,400 +1,155 @@
 # FetusNet
 
-FetusNet is a research codebase for automatic facial landmark detection in fetal 3D ultrasound volumes. The main pipeline trains a 3D ResUNet-style network to predict heatmaps for 19 anatomical facial landmarks and evaluates localization error in millimetres.
+FetusNet is a research codebase for landmark detection in fetal 3D ultrasound face volumes. A 3D residual U-Net predicts one heatmap per landmark (19 landmarks by default), and the position of each landmark is read from its heatmap and scored in millimetres.
 
-The project was developed at Universitat Pompeu Fabra / DTIC for fetal facial 3D ultrasound landmark detection experiments.
+Developed at Universitat Pompeu Fabra (UPF).
 
-## Main features
-
-- 3D ultrasound preprocessing with optional filtering, B-spline resampling, axis swap, and affine standardization.
-- Heatmap-based target generation for 19 fetal facial landmarks.
-- 3D ResUNet training with configurable loss functions.
-- Evaluation using mean landmark localization error and expected local accuracy curves.
-- Optional Weights & Biases logging.
-- Optional 3D visualization / interactive modes for predictions and landmarks.
-
-## Repository structure
+## Repository layout
 
 ```text
-fetusnet.py                  # Main entry point for all modes
-net/config/default.yaml      # Default configuration
-net/config/parser.py         # CLI override parser
-net/model/                   # Network architectures and model utilities
-net/loss/                    # Loss functions
-net/phases/                  # Training and inference loops
-net/evaluation/              # Evaluation metrics
-dataset/                     # Dataset, preprocessing, target generation, split utilities
-dataset/statistics/          # Metadata preparation and cross-fold splitting
-dataset/utility/             # Image I/O, rotations, standardization utilities
-assets/                      # Figures and visual assets
-scripts/                     # Plotting / figure-generation scripts
-doc/requirements.txt         # Python dependencies
-templates/                   # NRRD header template used during evaluation output saving
+fetusnet.py          # Single entry point, every mode runs from here
+config/              # default.yaml (defaults), help.yaml (descriptions), parser.py (CLI overrides), wandb.py
+dataset/             # MyDataset.py (loaders, heatmap targets), preprocess.py, standardization.py
+dataset/statistics/  # prepare.py (raw scan, optional), split.py (cross-fold split)
+net/                 # model, loss, phases (train and infer loops), evaluation, plot
+scripts/             # figure and analysis scripts, launched through script_* modes
+doc/                 # requirements.txt, cluster.sh, info/ (gt.txt standard planes, header template)
+assets/              # figures
+preprocess.sh, train.sh, test.sh, script_atlas.sh   # example launch commands
 ```
 
 ## Installation
 
-The code has been developed with Python 3.8 and CUDA-enabled PyTorch. A typical setup is:
+Install a PyTorch build that matches your CUDA version, then the remaining dependencies:
 
 ```bash
-conda create -n fetusnet python=3.8 -y
-conda activate fetusnet
-
-# Choose the PyTorch build that matches your CUDA version.
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-
 pip install -r doc/requirements.txt
 ```
 
-Check that PyTorch can see your GPU:
+## How commands work
 
-```bash
-python - <<'PY'
-import torch
-print("CUDA available:", torch.cuda.is_available())
-if torch.cuda.is_available():
-    print("GPU:", torch.cuda.get_device_name(0))
-PY
-```
-
-## Configuration and command-line usage
-
-All modes are launched through `fetusnet.py` (except some of the scripts for figure creation). Runtime options come from `net/config/default.yaml` and can be overridden from the command line using dotted keys:
+Every mode is launched with `python fetusnet.py --mode=<mode>`. Defaults live in `config/default.yaml`. Any key can be overridden from the command line with a dotted path:
 
 ```bash
 python fetusnet.py --mode=train --training.epochs=100 --training.batch_size=2
 ```
 
-Lists must be quoted so the shell passes them as one argument:
-
-```bash
-python fetusnet.py --training.loss="['softmaxce', 'eucEMD']" --training.lambdas="[1, 0.1]"
-```
-
-Useful modes include:
+- Values are parsed as Python literals, so quote lists so the shell passes one argument: `--training.loss="['softmaxce', 'eucEMD']"`.
+- `--mode` accepts the name or the number given in `config/default.yaml`.
+- Run `python fetusnet.py --help` to print every option with its description and current value.
+- Paths are built by string concatenation (`ds.sys` + `ds.root`, `ds.sys` + `prepro.save_dir`), so keep a trailing slash on `ds.sys`.
 
 | Mode | Purpose |
 |---|---|
-| `prepare` | Scan raw datasets and create metadata CSV files. |
-| `presplit` | Create grouped cross-fold train/validation/test CSV files. |
-| `preprocess` | Preprocess volumes and transform landmarks. |
-| `train` | Train the model and save checkpoints. |
-| `test` | Evaluate a saved checkpoint. |
-| `generate` | Generate target volumes for selected patients. |
-| `interactive_plot` | Visualize volumes, landmarks, and outputs. |
-| `interactive_game` | Launch the interactive landmark game. |
-| `test_loaders` | Sanity-check the data loaders. |
+| `prepare` | Optional. Scan the raw dataset folders and build the info dataframes. |
+| `presplit` | Create grouped cross-fold dataframes with the `set` column. |
+| `preprocess` | Filter, resample and align raw volumes and landmarks. |
+| `test_loaders` | Iterate over the train and validation loaders as a sanity check. |
+| `train` | Train, then evaluate the selected checkpoint (`best` or `last`). |
+| `test` | Evaluate a saved experiment on the test subset. |
+| `script_generate` | Generate Gaussian heatmap targets for `test_patients`. |
+| `script_concept`, `script_weeks`, `script_spatial_prior`, `script_mean_template` | Figure and analysis scripts. |
+| `interactive_plot`, `interactive_game` | Interactive 3D views for `test_patients`. |
 
-You can inspect all current default values with:
+## Data and dataframe
 
-```bash
-python fetusnet.py --help
-```
+Everything is driven by one dataframe CSV at `<ds.sys>/<ds.root>/<ds.dataframe>.csv`. Processed files are read from `<ds.sys>/<ds.root>/` using the `mscan` and `mcsv` columns. Landmark CSV files need the columns `label`, `x`, `y`, `z` with coordinates in millimetres.
 
-## Expected data layout
+You do not need `prepare`. You can build your own dataframe and go directly to preprocessing. The required columns, the `set` convention (0 train, 1 validation, 2 test), the preprocessing parameters and the use with an abnormal or other data group are described in the [preprocessing guide](doc/preprocessing.md).
 
-The code expects a system root and a dataset root:
+## Workflow
 
-```text
-<ds.sys>/<ds.root>/
-├── <dataframe>.csv
-├── volumes/
-│   └── <nsid>.nrrd
-└── landmarks/
-    ├── csv/
-    │   └── <nsid>.csv
-    └── fcsv/
-        └── <nsid>.fcsv
-```
+### 1. Split (optional)
 
-The main dataframe is selected by:
-
-```yaml
-ds:
-  sys: "/path/to/system/root/"
-  root: "DATA/"
-  dataframe: "sinfo_fold0"
-```
-
-so the script loads:
-
-```text
-/path/to/system/root/DATA/sinfo_fold0.csv
-```
-
-For training/testing, the dataframe should contain at least the columns used by the loaders and filters:
-
-| Column | Meaning |
-|---|---|
-| `set` | Split assignment: `0=train`, `1=validation`, `2=test`. |
-| `nsid` | Scan identifier. |
-| `npid` | Patient identifier. |
-| `mscan` | Relative path to the processed `.nrrd` volume. |
-| `mcsv` | Relative path to the processed landmark `.csv`. |
-| `visibles` | Visible landmark labels for visibility-aware evaluation. |
-| `nonfrontal_after_rot` | Boolean flag used to remove non-frontal scans. |
-
-For preprocessing, the dataframe also needs raw-data columns such as `fscan`, `_fcsv`, `fcaso`, `osid`, `mlmk`, and `mcsv`, which are produced by the preparation utilities.
-
-## Example workflow
-
-### 1. Prepare metadata from raw data
-
-Preparation scans the raw dataset folders, checks image/landmark availability, and writes metadata CSV files such as `sinfo_total.csv`, `pinfo_total.csv`, and `sinfo.csv`.
+`presplit` marks scans of `split.test_ds` (matched on the `ds` column) and of `test_patients` (matched on `npid`) as `set=2`. The remaining patients are divided into `split.n` folds with `GroupKFold` on `npid`, giving `set=0` and `set=1`. One file per fold is written next to the input: `<ds.dataframe>_fold0.csv`, `<ds.dataframe>_fold1.csv`, and so on.
 
 ```bash
-python fetusnet.py \
-  --mode=prepare \
-  --ds.sys="/media/.../" \
-  --ds.root="DATA/" \
-  --ds.source="" \
-  --ds.dataframe="sinfo" \
-  --split.train_val_ds="['Estudio Dexeus']" \
-  --split.test_ds="['Casos Mar']"
+python fetusnet.py --mode=presplit --ds.sys="/path/to/root/" --ds.root="DATA/" --ds.dataframe="sinfo" --split.n=4
 ```
 
-Notes:
+### 2. Preprocess
 
-- Raw dataset folder conventions are currently hard-coded in `dataset/statistics/prepare.py`.
-- The standard-plane dictionary is read from `doc/info/gt.txt`.
-- If your dataframe does not already contain a `set` column, run the split step before training.
-
-### 2. Create train/validation/test splits
-
-The split utility assigns `set=0` to training scans, `set=1` to validation scans, and `set=2` to test scans. It uses grouped folds by patient ID (`npid`).
-
-```bash
-python fetusnet.py \
-  --mode=presplit \
-  --ds.sys="/media/.../" \
-  --ds.root="DATA/" \
-  --ds.dataframe="sinfo" \
-  --split.n=4 \
-  --split.train_val_ds="['Estudio Dexeus']" \
-  --split.test_ds="['Casos Mar']" \
-  --test_patients="[]"
-```
-
-This creates files like:
-
-```text
-/media/.../sinfo_fold0.csv
-/media/.../sinfo_fold1.csv
-/media/.../sinfo_fold2.csv
-/media/.../sinfo_fold3.csv
-```
-
-### 3. Preprocess images and landmarks
-
-The preprocessing mode loads raw volumes and raw landmark CSV/FCSV files, then saves standardized volumes and transformed landmarks under `DATA/volumes/` and `DATA/landmarks/`.
+Run `bash preprocess.sh` after editing the few parameters you need. This is the command it contains:
 
 ```bash
 python fetusnet.py \
   --mode=preprocess \
-  --ds.sys="/media/.../" \
-  --ds.root="DATA/" \
-  --ds.dataframe="sinfo_fold0" \
-  --preprocessing.save_dir="DATA/" \
-  --preprocessing.filter=True \
-  --preprocessing.bspline=True \
-  --preprocessing.swap=True \
-  --preprocessing.affine=True \
-  --preprocessing.params.filter.filter_size=3 \
-  --preprocessing.params.bspline.spacing="[1.0, 1.0, 1.0]" \
-  --preprocessing.params.bspline.size="[128, 128, 128]"
+  --ds.sys="/media/yusuf/HDD 4TB/" \
+  --ds.dataframe="sinMaternitat__fold0" \
+  --prepro.save_dir="DATA_gtAffine_tmp" \
+  --prepro.index_order="F" \
+  --prepro.desired_size=[128,128,128] \
+  --prepro.mode="resample_gtAffine"
 ```
 
-Expected outputs:
+See the [preprocessing guide](doc/preprocessing.md) for the modes, the filter and how to check the log.
 
-```text
-/media/.../DATA/volumes/<nsid>.nrrd
-/media/.../DATA/landmarks/csv/<nsid>.csv
-/media/.../DATA/landmarks/fcsv/<nsid>.fcsv
-```
-
-### 4. Sanity-check the data loaders
-
-Before launching a long training run, check that the dataframe, volumes, and landmarks are readable:
+### 3. Check the loaders
 
 ```bash
-python fetusnet.py \
-  --mode=test_loaders \
-  --ds.sys="/media/.../" \
-  --ds.root="DATA/" \
-  --ds.dataframe="sinfo_fold0" \
-  --training.batch_size=2 \
-  --validation.batch_size=1
+python fetusnet.py --mode=test_loaders --ds.sys="/path/to/root/" --ds.root="DATA_gtAffine_tmp/" --ds.dataframe="sinfo_fold0"
 ```
 
-### 5. Train
+### 4. Train
+
+The command used in `train.sh`:
 
 ```bash
 python fetusnet.py \
   --mode=train \
-  --ds.sys="/media/.../" \
-  --ds.root="DATA/" \
-  --ds.dataframe="sinfo_fold0" \
-  --prefix="resunet3d_fold0" \
+  --ds.sys="/media/yusuf/HDD 4TB/" \
+  --ds.root="DATA_gtAffine_PIPPIrepro/" \
+  --ds.dataframe="sinfo_3DFetus" \
   --device="cuda" \
-  --training.architecture="resunet3d" \
-  --training.epochs=50 \
-  --training.batch_size=2 \
-  --validation.batch_size=1 \
-  --training.optimizer="adam" \
-  --optimizer.adam.lr=0.0001 \
-  --training.loss="['softmaxce']" \
-  --training.lambdas="[1]" \
-  --training.num_fts=32 \
-  --wandb.log=False \
-  --validation.use_model="last"
+  --validation.detector="argmax" \
+  --validation.batch_size=2 \
+  --wandb.log=true
 ```
 
-Training creates an experiment directory under:
+Defaults from `config/default.yaml`: `resunet3d`, 50 epochs, batch size 2, Adam with learning rate 1e-4, losses `softmaxce` and `eucEMD` with lambdas `[1, 0.2]`, 32 base features. Losses available are `sse`, `softmaxce` and `eucEMD`; `training.mnl=True` weighs several losses with learned noise parameters. After the last epoch the model chosen by `validation.use_model` (`last` or `best`) is evaluated on the test subset.
 
-```text
-runs/YYYY-MM-DD/<prefix>/
-```
+Each run creates `runs/YYYY-MM-DD/<prefix>/` (a counter suffix is added if the name exists) with `params.yaml`, `last.pt`, `best.pt`, `losses_<timestamp>.csv`, `test_scores.csv` and `test_scores_mean.csv`. Score files are never overwritten, an existing file gets a numeric suffix. Use `--resume=True --checkpoint=<experiment dir>` to continue from `last.pt`.
 
-Typical outputs include:
+### 5. Test a saved experiment
 
-```text
-runs/YYYY-MM-DD/<prefix>/params.yaml
-runs/YYYY-MM-DD/<prefix>/last.pt
-runs/YYYY-MM-DD/<prefix>/best.pt
-runs/YYYY-MM-DD/<prefix>/losses_<timestamp>.csv
-runs/YYYY-MM-DD/<prefix>/test_scores.csv
-runs/YYYY-MM-DD/<prefix>/test_scores_mean.csv
-```
-
-> Current code note: `fetusnet.py` references `params.validation.use_model` after training. Until the config is made consistent, pass `--validation.use_model="last"` or `--validation.use_model="best"` in train mode.
-
-### 6. Test a saved checkpoint
+The command used in `test.sh`:
 
 ```bash
 python fetusnet.py \
   --mode=test \
-  --checkpoint="runs/2026-07-07/resunet3d_fold0" \
-  --validation.use_model="best" \
-  --ds.sys="/media/.../" \
-  --ds.root="DATA/" \
-  --ds.dataframe="sinfo_fold0" \
+  --ds.sys="/media/yusuf/HDD 4TB/" \
+  --ds.root="DATA_unchanged_fixed128/" \
+  --ds.dataframe="sinfo_3DFetus" \
   --device="cuda" \
-  --test_patients="[1002, 1003]" \
+  --checkpoint="runs/2026-12-10/unchanged_fixed128" \
   --validation.detector="argmax" \
-  --validation.radius_eval=100 \
-  --validation.radius_num=100 \
-  --validation.save_outputs=True \
-  --validation.save_targets=True \
-  --validation.save_figures=False
+  --validation.batch_size=2
 ```
 
-If the selected `test_patients` are not found, the script falls back to the full test subset. Evaluation results are saved in the checkpoint directory, and per-landmark output/target NRRDs are saved under:
+How the test set is chosen:
 
-```text
-<checkpoint>/eval/
-```
+- Scans of `test_patients` (matched on `npid`) are set to `set=2`, and those are evaluated first.
+- If none are found, all `set=2` scans are evaluated, and if there are none, the validation subset is used.
+- Test loaders always use batch size 1.
+- `--validation.use_model` picks `best.pt` or `last.pt` inside the checkpoint directory.
+- The landmark list and its order must equal the one in the checkpoint's `params.yaml`, otherwise the run stops with an error.
+- Accuracy is reported in millimetres, including the expected local accuracy curve (`validation.radius_eval`, `validation.radius_num`).
 
-## Losses and model options
+## Things that commonly go wrong
 
-Supported architecture:
-
-| Value | Description |
-|---|---|
-| `resunet3d` | 3D residual U-Net backbone. |
-
-Supported losses:
-
-| Value | Description |
-|---|---|
-| `sse` | Squared error loss. |
-| `softmaxce` | Softmax cross-entropy style heatmap loss. |
-| `eucEMD` | Euclidean distance / EMD-inspired regularized loss. |
-
-Example with multiple losses:
-
-```bash
-python fetusnet.py \
-  --mode=train \
-  --ds.dataframe="sinfo_fold0" \
-  --training.loss="['softmaxce', 'eucEMD']" \
-  --training.lambdas="[1.0, 0.1]" \
-  --training.mnl=False \
-  --validation.use_model="best"
-```
+- `validation.filter_3dFetusTest` is `true` by default. It needs a boolean `test_3DFetus` column and it overwrites `set` (to 1 for flagged scans, 0 for the rest). With a custom dataframe pass `--validation.filter_3dFetusTest=False`, otherwise you get a `KeyError` and `set=2` is lost.
+- `Main dataframe not found`: check that `<ds.sys><ds.root><ds.dataframe>.csv` exists.
+- Scans whose `mscan` file does not exist under `ds.sys + ds.root` are dropped silently, and the log prints the sizes before and after cleaning.
+- `Landmark list differs from the one used for training`: set `--lmks` in the trained order.
+- `Landmark '<name>' not found`: the landmark CSV has no row with that `label`.
 
 ## Weights & Biases
 
-Enable W&B logging with:
-
-```bash
-python fetusnet.py \
-  --mode=train \
-  --wandb.log=True \
-  --wandb.wandbpro="fetusnetv3" \
-  --ds.dataframe="sinfo_fold0" \
-  --validation.use_model="best"
-```
-
-You must be logged in before running:
-
-```bash
-wandb login
-```
-
-## Troubleshooting
-
-### `Master dataframe not found`
-
-Check that the following file exists:
-
-```text
-<ds.sys>/<ds.root>/<ds.dataframe>.csv
-```
-
-For example, with `--ds.sys="/media/.../"`, `--ds.root="DATA/"`, and `--ds.dataframe="sinfo_fold0"`, the script expects:
-
-```text
-/media/.../DATA/sinfo_fold0.csv
-```
-
-### `KeyError: 'set'`
-
-The dataframe must contain a `set` column before training/testing. Use `presplit` or add the split column manually:
-
-```text
-0 = train
-1 = validation
-2 = test
-```
-
-### `KeyError: 'nonfrontal_after_rot'`
-
-`utils.update_dataframe()` filters out non-frontal scans using the `nonfrontal_after_rot` column. Add this column to the dataframe, or update the filtering logic if your dataset does not use this flag.
-
-### Checkpoint not found
-
-For test mode, `--checkpoint` must point to an experiment directory containing `best.pt` or `last.pt`:
-
-```text
-runs/YYYY-MM-DD/<prefix>/best.pt
-runs/YYYY-MM-DD/<prefix>/last.pt
-```
-
-Select the checkpoint using:
-
-```bash
---validation.use_model="best"
-```
-
-or:
-
-```bash
---validation.use_model="last"
-```
+`--wandb.log=True --wandb.wandbpro="<project>"`, after `wandb login`.
 
 ## Citation
 
-**If you use in any academic work, please wait until we have a DOI number, so you can cite.**
+If you use this in academic work, please wait until a DOI is available before citing.
 
 ## License
 
