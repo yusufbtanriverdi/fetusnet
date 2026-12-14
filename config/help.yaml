@@ -35,8 +35,8 @@ prepro:
   save_dir: "Output directory for processed volumes, landmark CSV files, and FCSV files, created if missing."
   index_order: "Index order for reading and writing nrrd files (F or C)."
   filter: "Whether to low-pass filter or not."
-  filter_size: "Kernel size of the 3D mean filter. Currently unused: the filter call is commented out in the active loop."
-  filter_mode: "Boundary handling of the 3D mean filter (e.g. reflect). Currently unused."
+  filter_size: "Kernel size of the 3D mean filter."
+  filter_mode: "Boundary handling of the 3D mean filter (e.g. reflect). "
   bspline:
     spacing: "Target voxel spacing in mm for B-spline resampling. Currently not read: resample_GTaffine uses its default [1.0, 1.0, 1.0]."
     size: "Target volume size in voxels after B-spline resampling. Currently not read."
