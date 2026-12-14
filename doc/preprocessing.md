@@ -70,8 +70,6 @@ Leave the other options at the defaults from `config/default.yaml`. Do not leave
 
 ## 3. Heads up: the filter
 
-By default (`prepro.filter: True`) a 3D mean filter (`prepro.filter_size: 3`, `prepro.filter_mode: reflect`) is applied to every raw volume before the other steps. Smoother output volumes are expected and are not an error. Some descriptions in `config/help.yaml` say the filter is unused, but the preprocessing loop checks `prepro.filter`. Pass `--prepro.filter=False` to switch it off.
-
 Always check the log and the printed numbers:
 
 - Check the logger on subset sizes: the `Training - validation - test subset sizes` lines after preprocessing.
