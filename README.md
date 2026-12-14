@@ -20,10 +20,19 @@ preprocess.sh, train.sh, test.sh, script_atlas.sh   # example launch commands
 
 ## Installation
 
-Install a PyTorch build that matches your CUDA version, then the remaining dependencies:
+Install a PyTorch build that matches your CUDA version, then the remaining dependencies. For example,
+
+```
+conda create -y -n fetusnet python=3.8.20
+```
+
+requires 
 
 ```bash
-pip install -r doc/requirements.txt
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+
+pip3 install -r doc/requirements.txt
+
 ```
 
 ## How commands work
