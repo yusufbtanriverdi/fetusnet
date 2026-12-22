@@ -1,3 +1,4 @@
+import ast
 import os
 import warnings
 
@@ -27,6 +28,23 @@ def extract_image(filename, index_order='F'):
         data=data[:, :, :, 0]
 
     return data, header
+
+def parse_visibles_cell(value):
+    """
+    Helper for parse_visibles_column: turn one visibles cell into a list of landmark names.
+
+    A list saved to CSV is read back as text such as "['prn', 'enL']", so strings are parsed
+    with ast.literal_eval. Testing `lmk in value` on the raw string would be a substring test.
+    """
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    if isinstance(value, str):
+        return list(ast.literal_eval(value))
+    raise TypeError(f"Unsupported visibles value: {value!r}")
+
+def parse_visibles_column(dataframe):
+    """Parse the visibles column of a dataframe into a list of lists, one list per row."""
+    return [parse_visibles_cell(value) for value in dataframe['visibles']]
 
 def create_gaussian_heatmap(coord, template, alpha = 3, eps=1e-6, clip=False, mask=False):
 
@@ -132,6 +150,8 @@ class MyDataset(Dataset):
         self.lmks = lmks
         self.transformations = transformations
         self.index_order = index_order
+        # Parsed once, one list of visible landmark names per row (same order as the dataframe rows).
+        self.visibles_lists = parse_visibles_column(dataframe)
 
     def __len__(self): 
         """Returns the number of 3D volumes in the dataset."""
@@ -196,7 +216,8 @@ class MyDataset(Dataset):
                 )  # Add dimension e.g, L, T, D, H, W
             
             target[i][0], target[i][1] = heatmap, distance  # Assign the generated target to the corresponding landmark index
-            if lmk not in self.dataframe.loc[idx, 'visibles']:
+            # List membership on the parsed visibles, not a substring test on the raw string.
+            if lmk not in self.visibles_lists[idx]:
                 vis_t[i] = 0 
         # Ensure transformations are provided
         if self.transformations is None:
@@ -210,7 +231,7 @@ class MyDataset(Dataset):
             spacings=spacings,  # Pixel spacings
             coords = coord_tensor,  # Coordinates of landmarks
             lmk=self.lmks,  # List of landmarks
-            visibles=self.dataframe.loc[idx, 'visibles'],  # Visibility flag list for landmarks.
+            visibles=self.dataframe.loc[idx, 'visibles'],  # Visibility flag list for landmarks, kept as the raw cell for the other scripts.
             vis_t=vis_t, # List of visible landmarks categorical to numerical (ordered by input targets)
             week=self.dataframe.loc[idx, 'week'],  # Metadata: patient ID
         )
