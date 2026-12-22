@@ -1,6 +1,6 @@
 import os
 import warnings
-
+import ast 
 import nrrd
 import numpy as np
 import pandas as pd
@@ -125,7 +125,8 @@ class MyDataset(Dataset):
             raise TypeError("transformations must be callable or None.")
         if index_order not in ['F', 'C']:
             raise TypeError("index order must be F or C.")
-        
+
+        dataframe['vis_str_arr'] = dataframe['visibles'].apply(ast.literal_eval)
         self.dataframe = dataframe
         self.root = root
         self.alpha, self.eps, self.mask, self.clip = target_params
@@ -196,7 +197,7 @@ class MyDataset(Dataset):
                 )  # Add dimension e.g, L, T, D, H, W
             
             target[i][0], target[i][1] = heatmap, distance  # Assign the generated target to the corresponding landmark index
-            if lmk not in self.dataframe.loc[idx, 'visibles']:
+            if lmk not in self.dataframe.loc[idx, 'vis_str_arr']:
                 vis_t[i] = 0 
         # Ensure transformations are provided
         if self.transformations is None:
@@ -210,7 +211,7 @@ class MyDataset(Dataset):
             spacings=spacings,  # Pixel spacings
             coords = coord_tensor,  # Coordinates of landmarks
             lmk=self.lmks,  # List of landmarks
-            visibles=self.dataframe.loc[idx, 'visibles'],  # Visibility flag list for landmarks.
+            visibles=self.dataframe.loc[idx, 'vis_str_arr'],  # Visibility flag list for landmarks.
             vis_t=vis_t, # List of visible landmarks categorical to numerical (ordered by input targets)
             week=self.dataframe.loc[idx, 'week'],  # Metadata: patient ID
         )
