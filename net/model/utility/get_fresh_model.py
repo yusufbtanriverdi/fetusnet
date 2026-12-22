@@ -11,6 +11,20 @@ from net.model.backbone import ResUNet3D, ResNet34
 from utils import flatten_namespace_to_dict
 
 
+def build_resunet3d(params):
+    """Helper for get_architecture_registry: build a ResUNet3D from the config."""
+    return ResUNet3D.ResUNet3D(
+        input_channels=1,  # Assuming single-channel input (e.g., grayscale or single-modality volumes).
+        output_channels=len(params.lmks),  # Output channels match the number of landmarks.
+        base_features=params.training.num_fts,  # Base feature count (default: 32). 
+    )
+
+
+def get_architecture_registry():
+    """Map architecture names to builders. The error message below is built from this registry."""
+    return {'resunet3d': build_resunet3d}
+
+
 def get_fresh_model(params):
     """
     Initialize a fresh model, loss function, and optimizer based on the provided parameters.
@@ -27,22 +41,19 @@ def get_fresh_model(params):
     """
     # === Model Initialization ===
     model_key = params.training.architecture  # Default to 'mse' if not specified.
-    
-    if model_key == 'resunet3d':
-        model = ResUNet3D.ResUNet3D(
-            input_channels=1,  # Assuming single-channel input (e.g., grayscale or single-modality volumes).
-            output_channels=len(params.lmks),  # Output channels match the number of landmarks.
-            base_features=params.training.num_fts,  # Base feature count (default: 32). 
-        ) 
+    registry = get_architecture_registry()
+
+    if model_key in registry:
+        model = registry[model_key](params)
     elif model_key == 'resnet34':
         # model = ResNet34.R3D_18(
         #     num_landmarks=len(params.lmks),
         #     pretrained=False,
         #     coord_reg=True, 
         # ) 
-        raise ValueError(f"Currently out of service.")
+        raise ValueError(f"Architecture 'resnet34' is currently out of service. Choose from: {list(registry.keys())}.")
     else: 
-        raise ValueError(f"Unsupported model architecture '{model_key}'. Choose from: ['resunet3d', 'resnet34'].")
+        raise ValueError(f"Unsupported model architecture '{model_key}'. Choose from: {list(registry.keys())}.")
     
     # Move model to the specified device (default to CUDA if available).
     device = params.device
