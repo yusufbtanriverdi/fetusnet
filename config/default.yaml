@@ -10,6 +10,7 @@ script_concept: 10
 script_weeks: 11
 script_spatial_prior: 12
 script_mean_template: 13
+script_visibility_rate: 14
 test_loaders: 21
 interactive_plot: 31
 interactive_game: 32
@@ -153,3 +154,6 @@ script:
     fig_name: "mean_template_2026-05-20_kendall6_f3.png"
     progress_bar: true
     validation: false
+  visibility_rate:
+    subset: "all"
+    progress_bar: true
