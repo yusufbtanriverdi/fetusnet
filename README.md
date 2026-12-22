@@ -146,7 +146,7 @@ How the test set is chosen:
 
 ## Things that commonly go wrong
 
-- `validation.filter_3dFetusTest` is `true` by default. It needs a boolean `test_3DFetus` column and it overwrites `set` (to 1 for flagged scans, 0 for the rest). With a custom dataframe pass `--validation.filter_3dFetusTest=False`, otherwise you get a `KeyError` and `set=2` is lost.
+- `split.3dFetusTest` is `true` by default. It needs a boolean `test_3DFetus` column and it overwrites `set` (to 1 for flagged scans, 0 for the rest). With a custom dataframe pass `--split.3dFetusTest=False`, otherwise you get a `KeyError` and `set=2` is lost.
 - `Main dataframe not found`: check that `<ds.sys><ds.root><ds.dataframe>.csv` exists.
 - Scans whose `mscan` file does not exist under `ds.sys + ds.root` are dropped silently, and the log prints the sizes before and after cleaning.
 - `Landmark list differs from the one used for training`: set `--lmks` in the trained order.

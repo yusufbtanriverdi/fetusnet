@@ -26,9 +26,9 @@ Extra columns needed later by the loaders for `train`, `test` and `test_loaders`
 | `npid` | Patient id. You can repeat `nsid` if every patient has one scan. |
 | `week` | Required by the loader. Any value works if you do not have gestational age. |
 | `visibles` | Visible landmarks. If you do not have it, put all landmark names as a list of strings so nothing is filtered out, e.g. `['prn','enL','enR','pg','n','sn','sl','li','ls','acL','acR','cphL','cphR','chR','chL','aR','aL','exL','exR']`. A list saved to CSV is read back as text, and the check is a membership test, so this works. |
-| `test_3DFetus` | Boolean. Only needed if `validation.filter_3dFetusTest` is true, see below. |
+| `test_3DFetus` | Boolean. Only needed if `split.3dFetusTest` is true, see below. |
 
-The `validation.filter_3dFetusTest` option is `true` in `config/default.yaml`. Every mode reads the `test_3DFetus` column and overwrites `set` from it. With a custom dataframe add `--validation.filter_3dFetusTest=False`, so your own `set` values (including `set=2`) are kept.
+The `split.3dFetusTest` option is `true` in `config/default.yaml`. Every mode reads the `test_3DFetus` column and overwrites `set` from it. With a custom dataframe add `--split.3dFetusTest=False`, so your own `set` values (including `set=2`) are kept.
 
 ## 2. Run preprocessing with bash
 
@@ -95,7 +95,7 @@ python fetusnet.py --mode=test \
   --ds.dataframe="<abnormal_dataframe>" \
   --checkpoint="runs/<date>/<prefix>" \
   --validation.use_model="best" \
-  --validation.filter_3dFetusTest=False \
+  --split.3dFetusTest=False \
   --test_patients=[]
 ```
 
