@@ -31,20 +31,23 @@ def extract_image(filename, index_order='F'):
 def create_gaussian_heatmap(coord, template, alpha = 3, eps=1e-6, clip=False, mask=False):
 
     """
-    Compute the Gaussian distribution value based on distance from a landmark.
+    Compute the heatmap value based on the Euclidean distance from a landmark.
+
+    The kernel is exp(-d / (2 * alpha**2)), with d the unsquared Euclidean distance in voxels.
+    This is the formula used in the paper and in all reported results.
 
     Args:
     coord : array-like
-        Landmark coordinates, i.e., the mean of the Gaussian.
+        Landmark coordinates, i.e., the center of the kernel.
     template : np.ndarray volume that corresponds to this gaussian heatmap. 
     alpha : float
-        Coefficient controlling the spread of the Gaussian. If 0, a delta function is created.
+        Coefficient controlling the spread of the kernel. If 0, a delta function is created.
     eps : float
-        Threshold below which Gaussian values are set to zero to avoid very small values.
+        Threshold below which heatmap values are set to zero to avoid very small values.
 
     Returns:
     heatmap : a 3D matrix same shape as _template.shape_
-        Gaussian value at pixel x relative to the landmark.
+        Heatmap value at pixel x relative to the landmark.
     """
     # Convert from torch to numpy array.
     # coord = coord.numpy()
@@ -61,7 +64,7 @@ def create_gaussian_heatmap(coord, template, alpha = 3, eps=1e-6, clip=False, ma
     # Use np.meshgrid to create a coordinate grid for the entire heatmap
     # d_grid, h_grid, w_grid each have shape (D, H, W) and represent all possible coordinates in 3D space
     d_grid, h_grid, w_grid = torch.meshgrid(d_range, h_range, w_range, indexing='ij')
-    # Calculate the squared Euclidean distance for every coordinate in the grid relative to the landmark
+    # Calculate the Euclidean distance (square root of the summed squares, so not squared) for every coordinate in the grid relative to the landmark
     distance = torch.sqrt((d_grid - coord[0])**2 + (h_grid - coord[1])**2 + (w_grid - coord[2])**2)
 
     heatmap = torch.zeros_like(template, dtype=float)    
@@ -72,6 +75,7 @@ def create_gaussian_heatmap(coord, template, alpha = 3, eps=1e-6, clip=False, ma
         raise ValueError("Alpha must be non-negative.")
 
     else:
+        # Exponential kernel on the unsquared distance, as in the paper.
         heatmap = torch.exp(-distance / (2 * alpha**2)) 
         # {!} Clip very low values. 
         # {?} 0 values might produce underflowing in softmax CE and may not be desirable. We want high penalties in the zero-information area!
