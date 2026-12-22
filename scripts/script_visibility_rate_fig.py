@@ -1,4 +1,4 @@
-"""Per-landmark visibility rate (area and line only) computed from the dataset loaders."""
+"""Per-landmark visibility rate (area and line only) computed from dataset loaders."""
 
 import os
 
@@ -8,51 +8,12 @@ import pandas as pd
 import torch
 from tqdm import tqdm
 
-from dataset.MyDataset import get_test_dl, get_train_val_dl
 from scripts.script_landmark_errors_fig import apply_plot_style, save_figure
-
-# Subsets that the rate can be computed from. 'all' is train, val and test together.
-SUBSETS = ('train', 'val', 'test', 'all')
 
 
 # -----------------------------------------------------------------------------
 # Data from the loaders
 # -----------------------------------------------------------------------------
-def drop_missing_loaders(loaders):
-    """Helper for get_subset_loaders: keep the loaders that exist (empty subsets give None)."""
-    return [loader for loader in loaders if loader is not None]
-
-
-def get_subset_loaders(scans_df, params, transformations, subset):
-    """
-    Return the dataloaders that cover the requested subset.
-
-    Args:
-        scans_df (pd.DataFrame): Dataframe with the 'set' column (0 train, 1 val, 2 test).
-        params (Namespace): Config object.
-        transformations (Callable): Transformations of the dataset.
-        subset (str): One of 'train', 'val', 'test', 'all'.
-
-    Returns:
-        list: One or more dataloaders.
-    """
-    if subset not in SUBSETS:
-        raise ValueError(f"subset must be one of {SUBSETS}, got '{subset}'.")
-
-    train_dl, val_dl = get_train_val_dl(scans_df, params, transformations=transformations)
-    test_dl = get_test_dl(scans_df, params, transformations=transformations)
-    loaders_by_subset = {
-        'train': [train_dl],
-        'val': [val_dl],
-        'test': [test_dl],
-        'all': [train_dl, val_dl, test_dl],
-    }
-    loaders = drop_missing_loaders(loaders_by_subset[subset])
-    if len(loaders) == 0:
-        raise ValueError(f"No scans found for the subset '{subset}'.")
-    return loaders
-
-
 def accumulate_batch_visibility(vis_t, visible_counts):
     """Helper for count_visible_scans: add one batch of vis_t with shape (B, L) to the per-landmark counts."""
     return visible_counts + vis_t.sum(dim=0).cpu()
@@ -63,6 +24,11 @@ def count_visible_scans(loaders, num_lmks, progress_bar=True):
     Count in how many scans each landmark is visible, using vis_t of every batch.
 
     vis_t is ordered like lmks of the config, so entry i is landmark i.
+
+    Args:
+        loaders (list): Dataloaders whose batches carry 'vis_t'.
+        num_lmks (int): Number of landmarks of the config.
+        progress_bar (bool): Show a progress bar.
 
     Returns:
         tuple: (visible_counts of shape (L,), number of scans).
@@ -126,26 +92,24 @@ def format_visibility_axis(axis, x_positions, lmks):
 # -----------------------------------------------------------------------------
 # Main figure
 # -----------------------------------------------------------------------------
-def create_visibility_rate_plot(save_dir, scans_df, params, transformations, subset='train', progress_bar=True):
+def create_visibility_rate_plot(loaders, lmks, save_dir, subset, progress_bar=True):
     """
     Compute the visibility rate per landmark from the loaders and save the figure and a CSV.
 
     Args:
+        loaders (list): Dataloaders of the chosen subset, created in fetusnet.py.
+        lmks (list): Landmark names, in the order of the config.
         save_dir (str): Output directory.
-        scans_df (pd.DataFrame): Dataframe with the 'set' column.
-        params (Namespace): Config object, params.lmks gives the landmark order.
-        transformations (Callable): Transformations of the dataset.
-        subset (str): 'train', 'val', 'test' or 'all'.
+        subset (str): Name of the subset, used in the legend and the file names.
         progress_bar (bool): Show a progress bar while the loaders run.
 
     Returns:
-        np.ndarray: Visibility rate in percent, ordered like params.lmks.
+        np.ndarray: Visibility rate in percent, ordered like lmks.
     """
     os.makedirs(save_dir, exist_ok=True)
-    lmks = list(params.lmks)
+    lmks = list(lmks)
 
-    # Count visible landmarks over all batches of the chosen subset.
-    loaders = get_subset_loaders(scans_df, params, transformations, subset)
+    # Count visible landmarks over all batches.
     visible_counts, n_scans = count_visible_scans(loaders, len(lmks), progress_bar)
     rates = compute_visibility_rate(visible_counts, n_scans)
 
