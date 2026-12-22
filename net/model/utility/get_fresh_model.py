@@ -38,7 +38,6 @@ def get_fresh_model(params):
         # model = ResNet34.R3D_18(
         #     num_landmarks=len(params.lmks),
         #     pretrained=False,
-        #     coord_reg=True, 
         # ) 
         raise ValueError(f"Currently out of service.")
     else: 
