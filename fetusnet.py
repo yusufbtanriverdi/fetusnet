@@ -44,6 +44,28 @@ from utils import (
 )
 
 
+def has_test_3dfetus_column(scans_df):
+    """Helper for apply_test_3dfetus_split: True if the dataframe has the 3DFetus test list column."""
+    return "test_3DFetus" in scans_df.columns
+
+
+def apply_test_3dfetus_split(scans_df, enabled):
+    """
+    Mark the scans of the 3DFetus test list as test (set=2).
+
+    A: the flag split.test3dFetus is on. B: the dataframe has the test_3DFetus column.
+    - A and B: rows with test_3DFetus true get set=2, the other rows keep their set value.
+    - A and not B: fail with a clear message.
+    - Otherwise: the dataframe is left as it is.
+    """
+    has_column = has_test_3dfetus_column(scans_df)
+    if enabled and not has_column:
+        raise KeyError("split.test3dFetus is true but the dataframe has no test_3DFetus column.")
+    if enabled and has_column:
+        scans_df.loc[scans_df["test_3DFetus"].astype(bool), "set"] = 2
+    return scans_df
+
+
 def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps, training_state, validate=True):
     """
     Train and validate from training_state, which is fresh or restored from a checkpoint.
@@ -232,12 +254,13 @@ if params.mode == 'preprocess':
     with open(log_path, 'w') as f:
         f.write(summary)
 
-if params.split.test3dFetus: 
-    scans_df["set"] = np.where(scans_df["test_3DFetus"], 1, 0)
-    logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(scans_df)} \n Check the the number of remaining test samples in the next lines.")
-
 if not "set" in list(scans_df.keys()):
     raise KeyError("Perhaps you are using wrong dataframe!")
+
+# Mark the 3DFetus test list as set=2 (see apply_test_3dfetus_split for the cases).
+scans_df = apply_test_3dfetus_split(scans_df, params.split.test3dFetus)
+if params.split.test3dFetus:
+    logger.info(f"The scan(s) on the test list of 3DFetus are marked as test (set=2). Check the number of test samples in the next lines.")
 
 logger.info(f"Main dataframe path: {main_dataframe_path}")
 logger.info(f"Total number of input in  dataframe: {len(scans_df)}")
@@ -398,7 +421,7 @@ if params.mode == 'test':
     logger.info(f"The selected patient(s) are {params.test_patients} .")
     scans_df.loc[scans_df['npid'].isin(params.test_patients), "set"] = 2
     # Filter test patients of 3dfetus first
-    if params.split.test3dFetus and "test_3dFetus" in list(scans_df.keys()):
+    if params.split.test3dFetus and has_test_3dfetus_column(scans_df):
         scans_df = scans_df[scans_df["test_3DFetus"]]
         scans_df['set'] = 2
         logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(scans_df)} \n Check the the number of remaining test samples in the next lines.")
