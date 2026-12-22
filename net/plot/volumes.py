@@ -10,7 +10,6 @@ from trame.app import get_server
 from trame.ui.vuetify3 import SinglePageLayout
 from trame.widgets import vuetify3 as v
 
-
 def load_landmarks_as_point_cloud(csv_path: str):
     """Load lmk coordinates from CSV → PyVista point cloud + labels."""
     df = pd.read_csv(csv_path)
@@ -294,7 +293,7 @@ def start_game_3d(df, experiment_dir, params):
         # Start in navigation mode so they can orient the model before playing
         update_interaction_mode("navigate")
 
-    server.start(host="192.168.1.133", port=8080)
+    server.start(host=params.vis.host, port=params.vis.port)
 
 def start_game_3d_local(df, experiment_dir, params):
 
@@ -322,8 +321,8 @@ def start_game_3d_local(df, experiment_dir, params):
     attempts = []
     pl = pv.Plotter()
     if row['plys_found']:
-        # mesh = pv.read(row["fply"].replace(".ply", "_rotated.ply"))
-        mesh = pv.read("C:/Users/user/Projeler/Ph.D/Research/source/fetusnet/runs/2026-05-20/kendall6_f3/6_29s_06_rotated.ply")
+        mesh = pv.read(row["fply"].replace(".ply", "_rotated.ply"))
+        # mesh = pv.read("xxx.ply")
     # Setup Plotter for Web
     pl = pv.Plotter(window_size=[800, 600])
     pl.add_mesh(mesh, color="#E9A76E", show_edges=False)

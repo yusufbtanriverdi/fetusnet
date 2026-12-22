@@ -7,3 +7,6 @@ python fetusnet.py \
   --validation.detector="argmax" \
   --validation.batch_size=2 \
   --wandb.log=true \
+  --prefix='resnet34_backbone' \
+  --training.architecture='resnet34' \
+  --split.test3dFetus=true

@@ -232,9 +232,12 @@ if params.mode == 'preprocess':
     with open(log_path, 'w') as f:
         f.write(summary)
 
-if params.validation.filter_3dFetusTest: 
+if params.split.test3dFetus: 
     scans_df["set"] = np.where(scans_df["test_3DFetus"], 1, 0)
     logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(scans_df)} \n Check the the number of remaining test samples in the next lines.")
+
+if not "set" in list(scans_df.keys()):
+    raise KeyError("Perhaps you are using wrong dataframe!")
 
 logger.info(f"Main dataframe path: {main_dataframe_path}")
 logger.info(f"Total number of input in  dataframe: {len(scans_df)}")
@@ -395,7 +398,7 @@ if params.mode == 'test':
     logger.info(f"The selected patient(s) are {params.test_patients} .")
     scans_df.loc[scans_df['npid'].isin(params.test_patients), "set"] = 2
     # Filter test patients of 3dfetus first
-    if params.validation.filter_3dFetusTest: 
+    if params.split.test3dFetus and "test_3dFetus" in list(scans_df.keys()):
         scans_df = scans_df[scans_df["test_3DFetus"]]
         scans_df['set'] = 2
         logger.info(f"The dataframe is filtered with scan(s) that are on test list of 3DFetus. The new total number is {len(scans_df)} \n Check the the number of remaining test samples in the next lines.")

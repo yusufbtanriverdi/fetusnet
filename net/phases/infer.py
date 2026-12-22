@@ -15,7 +15,7 @@ from dataset.utils.toolbox import get_table_template, save_landmarks
 from doc.info.template import create_template
 from net.evaluation.aela import compute_aela, plot_aela_figure
 from net.evaluation.peak import get_peak_location
-from net.loss.losses import EucEMDLoss, SoftmaxCELoss, SSELoss
+from net.losses import EucEMDLoss, SoftmaxCELoss, SSELoss
 from net.plot.heatmaps import plot_heatmaps_slices_from_coord
 
 # Sample id that is always plotted when save_figures is on (debugging aid).

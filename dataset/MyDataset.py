@@ -140,7 +140,7 @@ class MyDataset(Dataset):
         If Karl Marx were here, he'd probably say:
         'The dataset is the opium of the programmer.'
         """
-        return len(self.dataframe)
+        return str(len(self.dataframe))
     
     def __getitem__(self, idx):
         """

@@ -53,7 +53,7 @@ class ResUNet3D(nn.Module):
         if coord_reg:
             # Dense layer for landmark regression
             self.global_avg_pool = nn.AdaptiveAvgPool3d((1, 1, 1))
-            self.fc = nn.Linear(512, 3 * output_channels)
+            self.fc = nn.Linear(16 *  base_features, 3 * output_channels)
 
     def __str__(self):
         return f"ResUNet3D(input_channels={self.input_channels}, output_channels={self.output_channels}, base_features={self.base_features})"

@@ -127,14 +127,11 @@ class MultiNoiseLoss(nn.Module):
     def forward(self, losses: list) -> torch.tensor:
         """
         Computes the total loss as a function of a list of classification losses.
-
-        Each loss coeff is of the form: :math:`\frac{1}{\\sqrt{\\eta_i}} \\cdot \\ell_i + \\log(\\eta_i)`
-        Total loss: :math:`\\ell = \\sum_{i=1}^{k} \\left\\[ \frac{1}{\\sqrt{\\eta_i}} \\cdot \\ell_i + \\log(\\eta_i) \right\\]`
         """
         total_loss = 0
         for i, loss in enumerate(losses):
             
             loss = loss.squeeze() # ensures loss is scalar (shape []); handling loss tensor shapes like [1,1]
-            total_loss += (1/torch.square(self.noise_params[i]))*loss + torch.log(self.noise_params[i]) # {?} Check if the equation is correct: arxiv.org/abs/1705.07115
+            total_loss += (1/torch.square(self.noise_params[i]))*loss + torch.log(self.noise_params[i]) # To check if the equation is correct: arxiv.org/abs/1705.07115
         
         return total_loss

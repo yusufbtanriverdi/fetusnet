@@ -69,7 +69,6 @@ training:
 validation:
   batch_size: 2
   check_vis: true
-  filter_3dFetusTest: true
   use_model: "last"
   detector: "argmax"
   radius_eval: 100
@@ -124,10 +123,15 @@ resume: false
 checkpoint: ""
 test_patients: [1003]
 
+vis:
+  host: "192.168.1.133"
+  port: 8080
+
 split:
   n: 4
   test_ds: ["Casos Mar"]
   train_val_ds: ["Estudio Dexeus"]
+  test3dFetus: false
 
 script:
   fig_size: [15, 10]

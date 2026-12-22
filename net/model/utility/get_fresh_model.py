@@ -3,8 +3,11 @@ from functools import partial
 import torch
 from torch import optim
 
-from net.loss.losses import *
-from net.model.backbone import ResUNet3D
+from net.losses import (EucEMDLoss, 
+                        SoftmaxCELoss, 
+                        SSELoss, 
+                        MultiNoiseLoss)
+from net.model.backbone import ResUNet3D, ResNet34
 from utils import flatten_namespace_to_dict
 
 
@@ -31,6 +34,13 @@ def get_fresh_model(params):
             output_channels=len(params.lmks),  # Output channels match the number of landmarks.
             base_features=params.training.num_fts,  # Base feature count (default: 32). 
         ) 
+    elif model_key == 'resnet34':
+        # model = ResNet34.R3D_18(
+        #     num_landmarks=len(params.lmks),
+        #     pretrained=False,
+        #     coord_reg=True, 
+        # ) 
+        raise ValueError(f"Currently out of service.")
     else: 
         raise ValueError(f"Unsupported model architecture '{model_key}'. Choose from: ['resunet3d', 'resnet34'].")
     

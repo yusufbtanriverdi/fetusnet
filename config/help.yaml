@@ -69,7 +69,6 @@ training:
 validation:
   batch_size: "Validation batch size during training. Test and evaluation always use batch size 1."
   check_vis: "Skip landmarks that are not annotated in a scan when scoring."
-  filter_3dFetusTest: "Restrict evaluation to the 3D fetus test subset."
   use_model: "Checkpoint used for evaluation: best or last."
   detector: "Landmark extraction method from heatmaps: argmax, com, or dsnt."
   radius_eval: "Maximum ball radius in mm for the expected local accuracy curve."
@@ -106,10 +105,15 @@ resume: "Resume training from the checkpoint."
 checkpoint: "Path to an experiment directory containing the checkpoint."
 test_patients: "List of patient IDs (npid) reserved for testing, generation, and plotting."
 
+vis:
+  host: "Host for the game."
+  port: "Port for the game."
+
 split:
   n: "Number of cross-validation folds."
   test_ds: "Datasets reserved for testing."
   train_val_ds: "Datasets used for training and validation."
+  test3dFetus: "Restrict evaluation to the 3D fetus test subset."
 
 script:
   fig_size: "Figure size in inches [width, height]."
