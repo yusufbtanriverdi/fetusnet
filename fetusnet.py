@@ -112,7 +112,7 @@ def select_subset_loaders(scans_df, params, subset):
     datasets = [build_subset_dataset(scans_df, params, set_value) for set_value in VISIBILITY_SUBSETS[subset]]
     datasets = drop_missing_datasets(datasets)
     if len(datasets) == 0:
-        raise ValueError(f"No scans found for the subset '{subset}'.")
+        raise ValueError(f"No scans found for the subset {subset}.")
     return [get_idx_dl(dataset) for dataset in datasets]
 
 

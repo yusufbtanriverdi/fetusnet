@@ -188,3 +188,6 @@ assets/_*
 faster_rcnn_3d copy.ipynb
 *.nrrd
 assets/mean_volumes.zip
+assets/visibility_rate_*.svg
+assets/*html
+assets/*pdf
