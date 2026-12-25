@@ -14,7 +14,7 @@ import yaml
 
 from config.parser import setup_config
 from config.wandb import initialize_wandb
-from dataset.MyDataset import get_eval_dl, get_test_dl, get_train_val_dl
+from dataset.MyDataset import MyDataset, get_eval_dl, get_idx_dl, get_test_dl, get_train_val_dl
 from dataset.preprocess import preprocess_loop
 from dataset.statistics.prepare import prepare
 from dataset.statistics.split import crossfold_split
@@ -44,8 +44,8 @@ from utils import (
     update_dataframe,
 )
 
-# Subsets that script_visibility_rate can use. 'all' is train, val and test together.
-VISIBILITY_SUBSETS = ('train', 'val', 'test', 'all')
+# Subsets that script_visibility_rate can use, with their 'set' values. 'all' is train, val and test together.
+VISIBILITY_SUBSETS = {'train': [0], 'val': [1], 'test': [2], 'all': [0, 1, 2]}
 
 
 def has_test_3dfetus_column(scans_df):
@@ -70,35 +70,50 @@ def apply_test_3dfetus_split(scans_df, enabled):
     return scans_df
 
 
-def drop_missing_loaders(loaders):
-    """Helper for select_subset_loaders: keep the loaders that exist (an empty subset gives None)."""
-    return [loader for loader in loaders if loader is not None]
-
-
-def select_subset_loaders(scans_df, params, transformations, subset):
+def build_subset_dataset(scans_df, params, set_value):
     """
-    Create the dataloaders that cover the requested subset.
+    Helper for select_subset_loaders: the dataset of one subset, without transformations since no image is read.
+
+    Returns:
+        MyDataset or None: None if the subset has no scans.
+    """
+    subset_df = scans_df[scans_df['set'] == set_value].reset_index(drop=True)
+    if len(subset_df) == 0:
+        return None
+    return MyDataset(
+        subset_df,
+        params.ds.sys + params.ds.root,
+        (params.gh.alpha, params.gh.eps, params.gh.clip, params.gh.mask),
+        params.lmks,
+        params.ds.index_order,
+        None,
+    )
+
+
+def drop_missing_datasets(datasets):
+    """Helper for select_subset_loaders: keep the datasets that exist (an empty subset gives None)."""
+    return [dataset for dataset in datasets if dataset is not None]
+
+
+def select_subset_loaders(scans_df, params, subset):
+    """
+    Create the light metadata loaders that cover the requested subset.
+
+    Each loader runs over the indices of its dataset and calls get_metadata, so no volume and no heatmap is built.
 
     Args:
         subset (str): One of 'train', 'val', 'test', 'all'.
 
     Returns:
-        list: One or more dataloaders.
+        list: One or more dataloaders that yield get_metadata batches.
     """
     if subset not in VISIBILITY_SUBSETS:
-        raise ValueError(f"script.visibility_rate.subset must be one of {VISIBILITY_SUBSETS}, got '{subset}'.")
-    train_dl, val_dl = get_train_val_dl(scans_df, params, transformations=transformations)
-    test_dl = get_test_dl(scans_df, params, transformations=transformations)
-    loaders_by_subset = {
-        'train': [train_dl],
-        'val': [val_dl],
-        'test': [test_dl],
-        'all': [train_dl, val_dl, test_dl],
-    }
-    loaders = drop_missing_loaders(loaders_by_subset[subset])
-    if len(loaders) == 0:
+        raise ValueError(f"script.visibility_rate.subset must be one of {list(VISIBILITY_SUBSETS)}, got '{subset}'.")
+    datasets = [build_subset_dataset(scans_df, params, set_value) for set_value in VISIBILITY_SUBSETS[subset]]
+    datasets = drop_missing_datasets(datasets)
+    if len(datasets) == 0:
         raise ValueError(f"No scans found for the subset '{subset}'.")
-    return loaders
+    return [get_idx_dl(dataset) for dataset in datasets]
 
 
 def pipe(dataframe, experiment_dir, params, transformations, global_wandb_steps, training_state, validate=True):
@@ -442,8 +457,8 @@ if params.mode == 'script_mean_template':
 if params.mode == 'script_visibility_rate':
     logger.info("Running script_visibility_rate_fig.py")
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    # Only the loaders of the chosen subset are created here and passed to the script.
-    visibility_loaders = select_subset_loaders(scans_df, params, transformations, params.script.visibility_rate.subset)
+    # Light loaders over indices (get_metadata), only for the chosen subset, passed to the script.
+    visibility_loaders = select_subset_loaders(scans_df, params, params.script.visibility_rate.subset)
     create_visibility_rate_plot(visibility_loaders,
                     lmks=params.lmks,
                     save_dir=params.script.save_dir,
