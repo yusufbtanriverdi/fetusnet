@@ -290,7 +290,7 @@ if params.mode == 'preprocess':
         f.write(summary)
 
 if not "set" in list(scans_df.keys()):
-    raise KeyError("Perhaps you are using wrong dataframe!")
+    raise KeyError("Perhaps, you are using wrong dataframe!")
 
 # Mark the 3DFetus test list as set=2 (see apply_test_3dfetus_split for the cases).
 scans_df = apply_test_3dfetus_split(scans_df, params.split.test3dFetus)

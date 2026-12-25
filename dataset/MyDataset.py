@@ -238,7 +238,8 @@ class MyDataset(Dataset):
                         coord_tensor[i], volume, alpha=self.alpha, eps=self.eps, clip=self.clip, mask=self.mask
                 )  # Add dimension e.g, L, T, D, H, W
             
-            target[i] = [heatmap, distance]  # Assign the generated target to the corresponding landmark index
+            target[i, 0] = heatmap
+            target[i, 1] = distance # Assign the generated target to the corresponding landmark index
 
         # Ensure transformations are provided
         if self.transformations is None:
