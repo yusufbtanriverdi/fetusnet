@@ -135,3 +135,30 @@ class MultiNoiseLoss(nn.Module):
             total_loss += (1/torch.square(self.noise_params[i]))*loss + torch.log(self.noise_params[i]) # To check if the equation is correct: arxiv.org/abs/1705.07115
         
         return total_loss
+
+
+class BinaryCELoss(baseLoss):
+    """
+    Binary cross entropy for the visibility head, written from scratch with an explicit sigmoid.
+
+    Per element: -(t * log(sigmoid(x)) + (1 - t) * log(1 - sigmoid(x))). 1 - sigmoid(x) is computed as
+    sigmoid(-x), which is the same value without the rounding error near 1. eps only guards log(0).
+    Like the other losses, the elements of a sample are summed (here over the L landmarks), multiplied by
+    _lambda, and then reduced over the batch.
+    """
+    def __init__(self, reduction: str = 'mean', _lambda: float = 1.0, eps: float = 1e-15, **args):
+        super().__init__(
+            _lambda=_lambda,
+            reduction=reduction,
+            **args
+        )
+        self.eps = eps
+
+    def formula(self, outputs: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        # {!} 'outputs' are visibility logits of shape (B, L, 1), 'targets' is vis_t of shape (B, L) with 0 or 1.
+        targets = targets.unsqueeze(-1).to(outputs.dtype)
+        prob_visible = torch.sigmoid(outputs)
+        prob_hidden = torch.sigmoid(-outputs)
+        loss = - (targets * torch.log(prob_visible.clamp_min(self.eps))
+                  + (1 - targets) * torch.log(prob_hidden.clamp_min(self.eps)))
+        return loss
