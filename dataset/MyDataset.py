@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 import torch
 import torchio as tio
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, DataLoader
+from functools import partial 
 
 # The test loader always yields one sample at a time (eval=True needs it).
 TEST_BATCH_SIZE = 1
@@ -134,6 +135,64 @@ class MyDataset(Dataset):
         self.transformations = transformations
         self.index_order = index_order
 
+    def get_spacings(self, header):
+        """Helper for get_metadata: voxel spacings (3,) from an NRRD header."""
+        try:
+            return header.get('spacings')[:3]
+        except TypeError:
+            return np.array([header['space directions'][i, i] for i in range(3)])
+
+    def get_coords(self, landmark_df, landmark_path, spacings):
+        """Helper for get_metadata: landmark coordinates in voxels, shape (L, 3), ordered like self.lmks."""
+        missing = set(self.lmks) - set(landmark_df['label'].values)
+        if missing:
+            raise ValueError(f"Landmarks {sorted(missing)} not found in {landmark_path}")
+        # Same as iloc[0] before: the first row of each label is used.
+        first_rows = landmark_df.drop_duplicates('label').set_index('label')
+        coords = first_rows.loc[self.lmks, ['x', 'y', 'z']].to_numpy() / spacings
+        return torch.tensor(coords, dtype=torch.float32)
+
+    def get_vis_t(self, idx):
+        """Helper for get_metadata: visibility target (L,), 1 if the landmark is in the visible list."""
+        visibles = self.dataframe.loc[idx, 'vis_str_arr']
+        return torch.tensor([float(lmk in visibles) for lmk in self.lmks], dtype=torch.float32)
+
+    def get_metadata(self, idx):
+        """
+        Light version of __getitem__: the metadata of one scan, without voxels and heatmaps.
+
+        Args:
+            idx (int): Index of the volume.
+
+        Returns:
+            dict: name, pid, week, spacings, coords (L, 3), lmk, visibles and vis_t (L,).
+        """
+        # Load the 3D volume's header from the specified path
+        image_path = os.path.join(self.root, self.dataframe.loc[idx, 'mscan'])
+        header = nrrd.read_header(image_path)
+        spacings = self.get_spacings(header)
+        
+        # Load the landmark file containing coordinates
+        landmark_path = os.path.join(self.root, self.dataframe.loc[idx, 'mcsv'])
+        landmark_df = pd.read_csv(landmark_path)
+        # Get target coordinates
+        coord_tensor = self.get_coords(landmark_df, landmark_path, spacings)
+
+        return {
+            'name': self.dataframe.loc[idx, 'nsid'],
+            'pid': self.dataframe.loc[idx, 'npid'],
+            'week': self.dataframe.loc[idx, 'week'],
+            'spacings': spacings,
+            'coords': coord_tensor,
+            'lmk': self.lmks,
+            'visibles': self.dataframe.loc[idx, 'vis_str_arr'],
+            'vis_t': self.get_vis_t(idx),         # Create a visibility mask
+        }
+
+    def get_metadata_frame(self, idx):
+        """Helper for inspection: get_metadata as a one-row dataframe."""
+        return pd.DataFrame([self.get_metadata(idx)])
+
     def __len__(self): 
         """Returns the number of 3D volumes in the dataset."""
         return len(self.dataframe)
@@ -162,43 +221,25 @@ class MyDataset(Dataset):
         volume, header = extract_image(image_path, self.index_order)
         volume = torch.from_numpy(volume)
         image_tensor = volume.unsqueeze(0)  # Add channel dimension (C, H, W, D)
+        spacings = self.get_spacings(header)
 
         # Load the landmark file containing coordinates
         landmark_path = os.path.join(self.root, self.dataframe.loc[idx, 'mcsv'])
         landmark_df = pd.read_csv(landmark_path)
 
         target = torch.zeros((len(self.lmks), 2, *volume.shape), dtype=torch.float32)  # Initialize target tensor
-        coord_tensor = torch.zeros((len(self.lmks), 3), dtype=torch.float32)  # Initialize coordinates tensor
-        try:
-            spacings = header.get('spacings')[:3]
-        except TypeError as _:
-            spacings = np.array([header['space directions'][0, 0], 
-                          header['space directions'][1, 1], 
-                          header['space directions'][2, 2]])
+        # Get target coordinates
+        coord_tensor = self.get_coords(landmark_df, landmark_path, spacings)
         # Create a visibility mask
-        vis_t = torch.ones((len(self.lmks),))            
-        # Extract the coordinates for the specified landmark
-        for i, lmk in enumerate(self.lmks):
-            if lmk not in landmark_df['label'].values:
-                raise ValueError(f"Landmark '{lmk}' not found in {landmark_path}")
-            landmark_row = landmark_df[landmark_df['label'] == lmk]
-           
-            if landmark_row.empty:
-                raise ValueError(f"Landmark '{lmk}' not found in {landmark_path}")
-
-            # Convert landmark coordinates to a tensor and adjust for pixel spacing
-            coord = landmark_row[['x', 'y', 'z']].iloc[0].tolist()
-            coord = coord / spacings  # Normalize by pixel spacings
-            coord = torch.tensor(coord, dtype=torch.float32)
-            coord_tensor[i] = coord  # Store the coordinates in the tensor
+        vis_t = self.get_vis_t(idx)
+        for i in range(len(self.lmks)):
             # Coords are in voxel coordinates, now. 
             heatmap, distance = create_gaussian_heatmap(
-                        coord, volume, alpha=self.alpha, eps=self.eps, clip=self.clip, mask=self.mask
+                        coord_tensor[i], volume, alpha=self.alpha, eps=self.eps, clip=self.clip, mask=self.mask
                 )  # Add dimension e.g, L, T, D, H, W
             
-            target[i][0], target[i][1] = heatmap, distance  # Assign the generated target to the corresponding landmark index
-            if lmk not in self.dataframe.loc[idx, 'vis_str_arr']:
-                vis_t[i] = 0 
+            target[i] = [heatmap, distance]  # Assign the generated target to the corresponding landmark index
+
         # Ensure transformations are provided
         if self.transformations is None:
             raise ValueError("Transformations are required but not provided.")
@@ -376,3 +417,19 @@ def get_eval_dl(splitted_dataframe, params, transformations):
         raise ValueError("Neither a test nor a validation subset was found in the dataframe.")
     warnings.warn("No test subset found, the validation subset is used for evaluation.")
     return val_dl
+
+def collate_by_idx(indices, dataset):
+    """Collate a batch of indices into metadata: tensors are stacked, the other keys stay lists."""
+    items = [dataset.get_metadata(idx) for idx in indices]
+    batch = {key: [item[key] for item in items] for key in items[0]}
+    batch['vis_t'] = torch.stack(batch['vis_t'])
+    batch['coords'] = torch.stack(batch['coords'])
+    return batch
+
+
+def get_idx_dl(dataset, batch_size=64, num_workers=0):
+    """Helper for scripts: a DataLoader over range(len(dataset)) that calls dataset.get_metadata per index."""
+    return DataLoader(
+        list(range(len(dataset))), batch_size=batch_size, shuffle=False,
+        num_workers=num_workers, collate_fn=partial(collate_by_idx, dataset=dataset),
+    )

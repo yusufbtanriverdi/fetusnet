@@ -52,7 +52,3 @@ def create_weeks_plot(save_dir, df=None, **kwargs):
     week_counts = count_unique_weeks(df)
     print(week_counts)
     plot_and_save(week_counts, output_path=f"{save_dir}/weeks.svg")
-
-
-# if __name__ == '__main__':
-#     create_weeks_plot(save_dir='assets')

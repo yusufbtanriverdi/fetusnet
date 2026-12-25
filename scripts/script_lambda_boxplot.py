@@ -17,13 +17,13 @@ sns.set_theme(
 color = "#337255"
 
 df_lambda = pd.read_csv('assets/lambdas.csv')
-path = r'C:/Users/user/Projeler/Ph.D/Research/source/plot'
+PATH_TO_SCORES = r'C:/Users/user/Projeler/Ph.D/Research/source/plot' # HARD-CODED
 fig, ax = plt.subplots(figsize=(10, 10))
 
 for file in df_lambda['Name'].values:
     experiment_name = file
     file += '.csv'
-    df = pd.read_csv(os.path.join(path, file))
+    df = pd.read_csv(os.path.join(PATH_TO_SCORES, file))
     lambda_val = df_lambda.loc[
         df_lambda['Name'] == experiment_name,
         'lambdas'
